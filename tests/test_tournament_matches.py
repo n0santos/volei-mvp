@@ -267,6 +267,18 @@ def test_first_point_creates_set_one():
     assert board["current_set"]["is_over"] is False
 
 
+def test_first_point_marks_scheduled_match_as_in_progress():
+    # Referees score without tapping "iniciar"; the game list must still show it live.
+    db = make_db()
+    t, team_a, team_b = make_tournament_and_teams(db)
+    m = make_match(db, t.id, team_a.id, team_b.id)
+    assert m.status == "agendado"
+
+    add_point(t.id, m.id, SetPointRequest(team="b", delta=1), db)
+
+    assert get_scoreboard(t.id, m.id, db)["match"]["status"] == "em_andamento"
+
+
 def test_point_cannot_go_negative():
     import pytest
     from fastapi import HTTPException

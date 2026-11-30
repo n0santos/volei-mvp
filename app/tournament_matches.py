@@ -266,7 +266,7 @@ def get_scoreboard(tournament_id: int, match_id: int, db: DBSession = Depends(ge
 
 @router.post("/api/tournaments/{tournament_id}/matches/{match_id}/scoreboard/point")
 def add_point(tournament_id: int, match_id: int, data: SetPointRequest, db: DBSession = Depends(get_db)):
-    get_match(db, tournament_id, match_id)
+    m = get_match(db, tournament_id, match_id)
 
     if data.team not in ("a", "b"):
         raise HTTPException(400, "team precisa ser 'a' ou 'b'")
@@ -293,6 +293,9 @@ def add_point(tournament_id: int, match_id: int, data: SetPointRequest, db: DBSe
         db.flush()
 
     setattr(open_set, field, new_value)
+    # Referees often score without tapping "iniciar": the first point starts the game.
+    if m.status == "agendado":
+        m.status = "em_andamento"
 
     db.commit()
     db.refresh(open_set)
