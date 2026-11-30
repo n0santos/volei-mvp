@@ -736,6 +736,7 @@ function renderStandings(table) {
           <h2>Classificação geral</h2>
           <span class="muted">${progress}</span>
         </div>
+        <p class="legend muted" style="margin-bottom:10px">RS = sets ganhos ÷ sets perdidos · RP = pontos feitos ÷ pontos sofridos</p>
         <div class="st-row st-head">
           <span></span><span>Equipe</span>
           <span title="Jogos">J</span><span title="Vitórias">V</span>
