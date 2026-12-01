@@ -384,6 +384,10 @@ $("newSession").onclick = async () => {
       <label class="choice"><input type="checkbox" name="versusTeam" value="${esc(team.code)}">
         ${mascot(team.code, "sm")}<span>${esc(team.code)}</span></label>`).join("")
       : '<p class="muted">Nenhum torneio ativo com equipes.</p>';
+    // Both "contra equipe" and teammate affinity need an active tournament's
+    // teams; without one the dialog only asks for the name.
+    $("sessionModes").classList.toggle("hidden", !teams.length);
+    $("affinityOption").classList.toggle("hidden", !teams.length);
     $("newSessionDialog").showModal();
   } catch(e) { toast(e.message); }
 };

@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, delete, func
 from sqlalchemy.orm import Session as DBSession
@@ -90,13 +90,23 @@ def index():
     return (Path(__file__).parent / "templates" / "index.html").read_text()
 
 
+def has_active_tournament(db):
+    return db.execute(select(Tournament.id).where(Tournament.active == True).limit(1)).first() is not None
+
+
+# With no active tournament the tournament pages are switched off: they send
+# people back to the sessions page. Reactivating a tournament brings them back.
 @app.get("/torneio", response_class=HTMLResponse)
-def torneio_page():
+def torneio_page(db: DBSession = Depends(get_db)):
+    if not has_active_tournament(db):
+        return RedirectResponse("/", status_code=307)
     return (Path(__file__).parent / "templates" / "torneio.html").read_text()
 
 
 @app.get("/torneio/partidas/{match_id}", response_class=HTMLResponse)
-def partida_page(match_id: int):
+def partida_page(match_id: int, db: DBSession = Depends(get_db)):
+    if not has_active_tournament(db):
+        return RedirectResponse("/", status_code=307)
     return (Path(__file__).parent / "templates" / "partida.html").read_text()
 
 
