@@ -98,32 +98,53 @@ function renderAttendance() {
   const term = normalize($("attendanceSearch").value.trim());
   const visible = term ? ps.filter(p => normalize(p.name).includes(term)) : ps;
 
-  $("attendance").innerHTML = visible.map(p => {
-    let action = "";
-    if (p.status === "expected") {
-      action = `<button onclick="setAttendance(${p.id},'arrived')" class="primary">Chegou</button>`;
-    } else if (p.status === "arrived") {
-      action = `<button onclick="setAttendance(${p.id},'left')">Foi embora</button>`;
-    } else if (p.status === "absent") {
-      action = `<button onclick="setAttendance(${p.id},'arrived')">Chegou afinal</button>`;
-    } else {
-      action = `<button onclick="setAttendance(${p.id},'arrived')">Voltou</button>`;
-    }
-    return `
-      <div class="player status-${p.status}">
-        <div class="info">
-          <div class="name">${esc(p.name)}
-            <span class="badge">${p.gender}</span>
-            ${p.outside_streak >= 1 ? `<span class="badge wait">espera ${p.outside_streak}</span>` : ''}
-          </div>
-          <div class="muted">
-            ${statusText(p.status)}
-            · ${p.matches} partidas
-          </div>
+  const others = $("attendanceOthers");
+  if (term) {
+    $("attendance").innerHTML = visible.length
+      ? visible.map(playerRow).join("")
+      : '<p class="muted">Ninguém encontrado.</p>';
+    others.classList.add("hidden");
+    return;
+  }
+  // Without a search only the people here are listed: they are the ones the
+  // organizer marks as gone between games. Everyone else sits folded below and
+  // comes back through the search when they arrive. Only the contents are
+  // redrawn, so the fold keeps its open/closed state across refreshes.
+  const here = ps.filter(p => p.status === "arrived");
+  const rest = ps.filter(p => p.status !== "arrived");
+  $("attendance").innerHTML = here.length
+    ? here.map(playerRow).join("")
+    : '<p class="muted">Ninguém presente ainda — use a busca para marcar quem chegou.</p>';
+  $("othersSummary").textContent = `Ausentes e quem já foi (${rest.length})`;
+  $("othersList").innerHTML = rest.map(playerRow).join("");
+  others.classList.toggle("hidden", !rest.length);
+}
+
+function playerRow(p) {
+  let action = "";
+  if (p.status === "expected") {
+    action = `<button onclick="setAttendance(${p.id},'arrived')" class="primary">Chegou</button>`;
+  } else if (p.status === "arrived") {
+    action = `<button onclick="setAttendance(${p.id},'left')">Foi embora</button>`;
+  } else if (p.status === "absent") {
+    action = `<button onclick="setAttendance(${p.id},'arrived')">Chegou afinal</button>`;
+  } else {
+    action = `<button onclick="setAttendance(${p.id},'arrived')">Voltou</button>`;
+  }
+  return `
+    <div class="player status-${p.status}">
+      <div class="info">
+        <div class="name">${esc(p.name)}
+          <span class="badge">${p.gender}</span>
+          ${p.outside_streak >= 1 ? `<span class="badge wait">espera ${p.outside_streak}</span>` : ''}
         </div>
-        ${action}
-      </div>`;
-  }).join("");
+        <div class="muted">
+          ${statusText(p.status)}
+          · ${p.matches} partidas
+        </div>
+      </div>
+      ${action}
+    </div>`;
 }
 
 function statusText(s) {
@@ -140,6 +161,9 @@ async function setAttendance(id, status) {
     await api(`/api/sessions/${sessionId}/attendance/${id}`, {
       method:"PATCH", body:JSON.stringify({status})
     });
+    // Arrivals come one after another through the search: clear it for the next.
+    const search = $("attendanceSearch");
+    if (status === "arrived" && search.value) { search.value = ""; search.focus(); }
     await refresh();
   } catch(e) { toast(e.message); }
 }
