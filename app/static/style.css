@@ -194,7 +194,10 @@ body[data-tab="equipes"] .tab-pane:not([data-pane="equipes"]) { display:none; }
   /* attendance: one compact line per person, so the people here fit on one phone screen */
   #attendance .player, #othersList .player { flex-wrap:nowrap; padding:6px 10px; }
   #attendance .player .info, #othersList .player .info { display:flex; align-items:baseline; gap:6px; flex:1 1 auto; overflow:hidden; }
-  #attendance .player .name, #othersList .player .name { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #attendance .player .name, #othersList .player .name { display:flex; align-items:baseline; gap:4px; flex:0 1 auto; min-width:0; white-space:nowrap; }
+  /* only the name itself is cut short, so the "espera N" badge always shows */
+  #attendance .player .nm, #othersList .player .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  #attendance .player .name .badge, #othersList .player .name .badge { flex:0 0 auto; }
   #attendance .player .muted, #othersList .player .muted { flex:1 1 0; min-width:0; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #attendance .player button, #othersList .player button { flex:0 0 auto; padding:6px 12px; }
   .score-row::after { display: none; }

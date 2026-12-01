@@ -134,7 +134,7 @@ function playerRow(p) {
   return `
     <div class="player status-${p.status}">
       <div class="info">
-        <div class="name">${esc(p.name)}
+        <div class="name"><span class="nm">${esc(p.name)}</span>
           <span class="badge">${p.gender}</span>
           ${p.outside_streak >= 1 ? `<span class="badge wait">espera ${p.outside_streak}</span>` : ''}
         </div>
