@@ -109,6 +109,8 @@ button.danger { background: var(--danger); color: white; border-color: var(--dan
 }
 .player .info { min-width:0; }
 .player .name { font-weight:600; }
+#attendanceOthers { margin-top:10px; }
+#attendanceOthers summary { cursor:pointer; padding:10px 0; font-weight:600; }
 
 .badge {
   display: inline-block;
@@ -188,7 +190,13 @@ body[data-tab="equipes"] .tab-pane:not([data-pane="equipes"]) { display:none; }
   .actions { width:100%; }
   .actions button { flex:1; }
   .inline input, .inline select, .inline button { flex:1 1 100%; }
-  .player-grid { grid-template-columns:1fr; }
+  .player-grid { grid-template-columns:minmax(0,1fr); }
+  /* attendance: one compact line per person, so the people here fit on one phone screen */
+  #attendance .player, #othersList .player { flex-wrap:nowrap; padding:6px 10px; }
+  #attendance .player .info, #othersList .player .info { display:flex; align-items:baseline; gap:6px; flex:1 1 auto; overflow:hidden; }
+  #attendance .player .name, #othersList .player .name { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #attendance .player .muted, #othersList .player .muted { flex:1 1 0; min-width:0; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #attendance .player button, #othersList .player button { flex:0 0 auto; padding:6px 12px; }
   .score-row::after { display: none; }
 }
 

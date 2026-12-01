@@ -139,8 +139,7 @@ function playerRow(p) {
           ${p.outside_streak >= 1 ? `<span class="badge wait">espera ${p.outside_streak}</span>` : ''}
         </div>
         <div class="muted">
-          ${statusText(p.status)}
-          · ${p.matches} partidas
+          ${p.status === "arrived" ? "" : `${statusText(p.status)} · `}${p.matches} partidas
         </div>
       </div>
       ${action}
