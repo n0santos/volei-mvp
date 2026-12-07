@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from sqlalchemy import String, Integer, Float, Boolean, DateTime, Date, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import String, Integer, Float, Boolean, DateTime, Date, ForeignKey, Text, UniqueConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -12,6 +12,8 @@ class Player(Base):
     score: Mapped[float] = mapped_column(Float, default=70)
     gender: Mapped[str] = mapped_column(String(1), default="X")  # M/F/X
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Attendance list: True = mensalista, False = avulso, None = not answered yet.
+    is_member: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 class Session(Base):
@@ -27,6 +29,8 @@ class Session(Base):
     # Optional mode: the team draw keeps players of the same tournament team on
     # the same side (see services/teams.py AFFINITY_*). Off by default.
     team_affinity: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Game day this session belongs to (attendance list); None for older sessions.
+    game_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class Attendance(Base):
@@ -169,3 +173,39 @@ class TournamentAward(Base):
     tournament_id: Mapped[int] = mapped_column(ForeignKey("tournaments.id"))
     award_key: Mapped[str] = mapped_column(String(40))
     player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+
+
+# Attendance-list tables. Datetimes here are naive São Paulo local time
+# (services.lista.now_local()), not UTC.
+class Signup(Base):
+    __tablename__ = "signups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game_date: Mapped[date] = mapped_column(Date, index=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    member: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    player: Mapped["Player"] = relationship()
+
+
+# One active (not withdrawn) signup per player and day, enforced by the DB.
+Index("uq_signup_active", Signup.game_date, Signup.player_id, unique=True,
+      sqlite_where=Signup.withdrawn_at.is_(None))
+
+
+class CancelledDay(Base):
+    __tablename__ = "cancelled_days"
+
+    game_date: Mapped[date] = mapped_column(Date, primary_key=True)
+
+
+class Absence(Base):
+    __tablename__ = "absences"
+    __table_args__ = (UniqueConstraint("player_id", "game_date"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("players.id"))
+    game_date: Mapped[date] = mapped_column(Date)  # the day the player missed
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime)
