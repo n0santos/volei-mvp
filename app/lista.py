@@ -1,4 +1,5 @@
 """Attendance list API for players: sign up, withdraw, member answer and live refresh."""
+import logging
 from dataclasses import asdict
 from datetime import date, datetime
 
@@ -19,6 +20,7 @@ from .services.lista import (
 )
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 ALREADY_IN = "Você já está na lista"
@@ -57,7 +59,11 @@ def active_signup(db: DBSession, day: date, player_id: int) -> Signup | None:
 
 
 async def after_list_change(db: DBSession, day: date) -> None:
-    await broadcast_lista()
+    # Runs after the commit: a failure here must not turn a saved signup into an error response.
+    try:
+        await broadcast_lista()
+    except Exception:
+        log.exception("Falha ao avisar as páginas da lista (%s)", day)
 
 
 def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> dict:
@@ -95,13 +101,13 @@ def get_list(data: date, request: Request, db: DBSession = Depends(get_db)):
 
 @router.post("/api/lista/{data}/inscrever")
 async def sign_up(data: date, req: PlayerRef, request: Request, db: DBSession = Depends(get_db)):
+    now = lista_service.now_local()  # first: the 10:00 race is decided by receive time
     player = db.get(Player, req.player_id)
     if not player or not player.active:
         raise HTTPException(404, "Jogador não encontrado")
     cancelled = cancelled_days(db)
     if not is_game_day(data, cancelled):
         raise HTTPException(400, "Sem jogo neste dia")
-    now = lista_service.now_local()
     if now < at(data, OPEN_TIME):
         raise HTTPException(400, "A lista abre às 10:00")
     if now >= at(data, GAME_TIME):
@@ -157,4 +163,6 @@ async def lista_ws(websocket: WebSocket):
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
+        pass
+    finally:
         lista_connections.discard(websocket)

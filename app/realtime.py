@@ -7,7 +7,7 @@ lista_connections: set[WebSocket] = set()
 
 async def _push(sockets: set[WebSocket]) -> None:
     dead = []
-    for ws in sockets:
+    for ws in list(sockets):  # snapshot: a page may connect/disconnect while we await a send
         try:
             await ws.send_json({"type": "refresh"})
         except Exception:

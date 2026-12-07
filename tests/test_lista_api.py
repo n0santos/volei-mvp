@@ -1,6 +1,7 @@
+import asyncio
+import warnings
 from datetime import date, datetime
 
-import warnings
 
 import pytest
 from sqlalchemy import create_engine
@@ -312,3 +313,38 @@ def test_ws_lista_gets_refresh_on_signup(db, clock, monkeypatch):
         assert signup(c, WED, pid).status_code == 200
         assert ws.receive_json() == {"type": "refresh"}
     assert not realtime.lista_connections
+
+
+class GrowingSocket:
+    """A phone that opens the page while the broadcast is sending: adds a socket to the set mid-loop."""
+
+    def __init__(self, sockets):
+        self.sockets = sockets
+
+    async def send_json(self, data):
+        self.sockets.add(object())
+
+
+def test_broadcast_lista_survives_set_change_during_send():
+    sockets = realtime.lista_connections
+    sockets.add(GrowingSocket(sockets))
+    try:
+        asyncio.run(realtime.broadcast_lista())
+    finally:
+        sockets.clear()
+
+
+def test_signup_is_200_even_if_broadcast_fails(client, db, clock, monkeypatch):
+    import app.lista as lista_routes
+
+    async def boom():
+        raise RuntimeError("Set changed size during iteration")
+
+    monkeypatch.setattr(lista_routes, "broadcast_lista", boom)
+    pid = add_player(db, "Ana")
+    clock(datetime(2026, 12, 9, 10, 1))
+    r = signup(client, WED, pid)
+    assert r.status_code == 200
+    assert [e["player_id"] for e in r.json()["members"]] == [pid]
+    clock(datetime(2026, 12, 9, 10, 2))
+    assert withdraw(client, WED, pid).status_code == 200
