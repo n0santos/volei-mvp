@@ -81,9 +81,46 @@ Os critérios são baseados em contagem de partidas, não em minutos jogados —
 
 O raciocínio e as simulações que validaram essas regras estão em [SIMULATION.md](SIMULATION.md).
 
+## Lista de presença
+
+Além da noite de jogo, o app tem uma página para o grupo se inscrever: **`/lista`**. É esse o link para mandar no grupo. Cada pessoa abre, digita as primeiras letras do nome, toca nele e depois só aperta **VOU HOJE** (ou **DESISTIR**). O celular lembra quem é a pessoa; "não sou eu" volta à busca. A lista aparece igual e na hora em todos os aparelhos.
+
+Regras (as do aviso do grupo, aplicadas pelo app):
+
+- Jogo às segundas, quartas e sextas, 18:30, no horário de São Paulo. A lista de cada dia **abre às 10:00** do próprio dia, e a ordem de inscrição é a hora em que o pedido chega ao servidor.
+- No máximo **24** pessoas. Sócios: posições 1 a 16 garantidas, o resto fica na espera. Não sócios: 1 a 8 garantidas, 9 a 12 aguardam sobra, nunca mais de 12.
+- **Às 17:00 a lista fecha** e as vagas que sobraram de um lado vão para a espera do outro. Quem se inscreve depois disso entra na hora se houver vaga; senão, vai para o fim da espera.
+- **Desistir:** quem está confirmado pode até as 17:30; depois, só a admin tira. Quem desiste dá a vez ao próximo da fila.
+- **Suspensão:** quem deu o nome e não foi fica sem poder se inscrever no próximo jogo (a admin confirma as faltas, uma por uma).
+- A lista é sempre recalculada a partir das inscrições: não existe "lista final" guardada.
+- Cada jogador responde uma vez se é sócio ou não. Depois, só a admin muda.
+
+Quem não está cadastrado vê "peça para a admin te cadastrar": o cadastro continua em **⚙ Jogadores**.
+
+### Admin
+
+As ações de admin têm senha. No rodapé da `/lista` (e em **⚙ Jogadores**, na tela principal) há o link **Entrar como admin**. Com a senha, a pessoa ganha:
+
+- **Marcar sem jogo** (feriado, por exemplo) e **Desfazer**;
+- **✕** em cada linha, para tirar alguém da lista;
+- a partir das 17:00, **Começar a sessão de hoje com esta lista**, que cria a sessão da noite com os confirmados como pré-lista e abre a tela principal;
+- **dias anteriores** (últimos 14 jogos), onde, num dia que teve sessão, aparece **Faltaram?**: quem estava confirmado e nunca teve "Chegou" marcado. Cada falta confirmada suspende a pessoa no próximo jogo ainda aberto;
+- mudar sócio/não sócio de quem já respondeu (a etiqueta em **⚙ Jogadores**).
+
+A senha vem da variável de ambiente `ADMIN_SENHA`. No Docker, ponha no `.env` ao lado do `docker-compose.yml` (o compose repassa para o contêiner, como `ARBITRO_SENHA`):
+
+```
+ADMIN_SENHA=uma-senha-que-so-a-admin-sabe
+```
+
+**Sem `ADMIN_SENHA`, todo mundo é admin.** Isso é de propósito para desenvolvimento e testes, mas em produção deixa qualquer pessoa com o link tirar gente da lista ou marcar faltas: confira que a variável está no `.env` da VM. Trocar a senha desloga todas as admins.
+
+Operação: o app foi pensado para **um único processo uvicorn**. A trava que serializa as escritas da lista (`WRITE_LOCK` em `app/lista.py`) e os avisos em tempo real vivem na memória do processo; com vários workers, a ordem das inscrições e o "refresh" dos aparelhos deixariam de ser confiáveis. Não use `--workers`.
+
 ## Limitações deliberadas
 
-- **Sem autenticação.** Qualquer um com o link controla a sessão. Rode na rede local ou deixe no ar só durante o jogo.
+- **A noite de jogo não tem autenticação.** Qualquer um com o link da tela principal controla a sessão. Rode na rede local ou, se for exposta, proteja pela frente (túnel com controle de acesso).
+- **O app fica no ar o dia todo** para a lista de presença. A lista é aberta de propósito (qualquer um pode escolher qualquer nome, o grupo combina de não usar o de outra pessoa) e só as ações de admin têm senha (`ADMIN_SENHA`).
 - Não integra com WhatsApp: a lista de confirmados é cadastrada à mão.
 - Registra só quem venceu cada partida, não o placar.
 - Uma sessão ativa por vez, banco SQLite local.

@@ -76,6 +76,14 @@
   <main>
     <section id="setup" class="panel">
       <h2>Jogadores cadastrados</h2>
+      <div id="adminBar" class="admin-bar">
+        <button type="button" id="adminLoginLink" class="linklike hidden">Entrar como admin</button>
+        <button type="button" id="adminLogoutLink" class="linklike hidden">Sair (admin)</button>
+        <form id="adminLoginForm" class="inline hidden">
+          <input id="adminSenha" type="password" placeholder="Senha de admin" autocomplete="current-password" aria-label="Senha de admin" required>
+          <button class="primary">Entrar</button>
+        </form>
+      </div>
       <form id="playerForm" class="inline">
         <input id="playerName" placeholder="Nome" required>
         <input id="playerScore" type="number" min="0" max="100" value="70" placeholder="Score">

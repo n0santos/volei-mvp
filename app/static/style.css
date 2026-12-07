@@ -646,3 +646,10 @@ body.torneio {
   background: white; text-align: left; cursor: pointer;
 }
 .outside-row:disabled { opacity: .5; cursor: default; }
+
+/* sócio / não sócio na tela de jogadores; vira botão quando a admin está logada */
+.member-tag { padding: 2px 10px; margin-left: 0; border-radius: 999px; font-size: 12px; }
+button.member-tag { border: 1px solid var(--border); background: var(--sand); color: var(--ink); }
+.admin-bar { margin-bottom: 10px; }
+.linklike { background: none; border: 0; padding: 4px 2px; color: #1f4fbf; text-decoration: underline; cursor: pointer; font-size: 14px; }
+.linklike:hover { background: none; }

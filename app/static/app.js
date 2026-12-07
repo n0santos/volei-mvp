@@ -36,17 +36,70 @@ async function api(url, options={}) {
   return data;
 }
 
+// Login de admin: só a mudança de sócio/não sócio depende dele nesta tela.
+let adminInfo = {admin: false, login_ativo: false};
+
+function renderAdminBar() {
+  const showLogin = !adminInfo.admin;
+  $("adminLoginLink").classList.toggle("hidden", !showLogin || !$("adminLoginForm").classList.contains("hidden"));
+  if (!showLogin) $("adminLoginForm").classList.add("hidden");
+  $("adminLogoutLink").classList.toggle("hidden", !(adminInfo.admin && adminInfo.login_ativo));
+}
+
+async function loadAdmin() {
+  try { adminInfo = await api("/api/admin"); } catch (e) { /* mantém o último estado */ }
+  renderAdminBar();
+}
+
 async function loadPlayers() {
-  const ps = await api("/api/players");
-  $("masterPlayers").innerHTML = ps.map(p => `
+  const [ps] = await Promise.all([api("/api/players"), loadAdmin()]);
+  $("masterPlayers").innerHTML = ps.map(p => {
+    const label = p.is_member === true ? "Sócio" : p.is_member === false ? "Não sócio" : "?";
+    const tag = adminInfo.admin
+      ? `<button type="button" class="badge member-tag" data-socio="${p.id}" data-member="${p.is_member === true ? 0 : 1}" title="Alternar sócio / não sócio">${label}</button>`
+      : `<span class="badge member-tag">${label}</span>`;
+    return `
     <div class="player">
       <div class="info">
         <div class="name">${esc(p.name)}</div>
         <div class="muted">${p.gender}</div>
       </div>
+      ${tag}
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
+
+$("masterPlayers").addEventListener("click", e => {
+  const b = e.target.closest("[data-socio]");
+  if (!b) return;
+  busy([b], "…", async () => {
+    await api(`/api/players/${b.dataset.socio}/socio`, {method: "POST", body: JSON.stringify({is_member: b.dataset.member === "1"})});
+    await loadPlayers();
+  });
+});
+
+$("adminLoginLink").onclick = () => {
+  $("adminLoginForm").classList.remove("hidden");
+  $("adminLoginLink").classList.add("hidden");
+  $("adminSenha").focus();
+};
+$("adminLoginForm").onsubmit = async e => {
+  e.preventDefault();
+  const btn = e.target.querySelector("button");
+  await busy([btn], "…", async () => {
+    await api("/api/admin/login", {method: "POST", body: JSON.stringify({senha: $("adminSenha").value})});
+    $("adminSenha").value = "";
+    $("adminLoginForm").classList.add("hidden");
+    await loadPlayers();
+  });
+};
+$("adminLogoutLink").onclick = async () => {
+  try {
+    await api("/api/admin/logout", {method: "POST"});
+    await loadPlayers();
+  } catch (e) { toast(e.message); }
+};
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({

@@ -38,6 +38,21 @@
     .tag.ok { background: #d6f5dd; color: #145c2a; }
     .tag.wait { background: #fff1c2; color: #6b5200; }
     .empty { color: var(--muted); padding: 8px 6px; }
+    .rm { flex: none; min-width: 44px; min-height: 44px; margin-left: 2px; border: 0; border-radius: 8px; background: none; color: var(--no); font: inherit; font-size: 20px; font-weight: 800; cursor: pointer; }
+    .rm:active { background: #fbe4e2; }
+    #admin { margin-top: 24px; border-top: 3px solid #333; padding-top: 8px; }
+    .adm { display: block; width: 100%; min-height: 56px; margin: 8px 0; padding: 12px; border: 2px solid #333; border-radius: 12px; background: #fff; color: var(--ink); font: inherit; font-size: 20px; font-weight: 700; cursor: pointer; }
+    .adm:disabled { color: #888; border-color: #aaa; cursor: default; }
+    .adm-head { margin: 16px 0 4px; font-weight: 800; }
+    .adm-help { color: var(--muted); font-size: 16px; margin-bottom: 4px; }
+    .falta { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px; border-bottom: 1px solid #eee; cursor: pointer; }
+    .falta input { width: 28px; height: 28px; flex: none; }
+    .dia { display: block; padding: 14px 6px; border-bottom: 1px solid #eee; color: #1f4fbf; }
+    #footer { margin-top: 28px; text-align: center; font-size: 16px; }
+    #footer .linklike { font-size: 16px; color: var(--muted); }
+    #loginForm { display: flex; gap: 8px; margin-top: 8px; }
+    #loginForm input { flex: 1; min-width: 0; padding: 12px; font: inherit; font-size: 18px; border: 2px solid #666; border-radius: 10px; }
+    #loginForm button { padding: 12px 16px; font: inherit; font-weight: 700; border: 0; border-radius: 10px; background: #2457c5; color: #fff; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -67,6 +82,23 @@
     <div id="othersHead" class="blk"></div>
     <div id="others"></div>
   </div>
+
+  <section id="admin" class="hidden">
+    <div id="adminControls"></div>
+    <div id="adminError" class="error hidden" role="alert"></div>
+    <div id="faltasBox"></div>
+    <div id="diasBox"></div>
+  </section>
+
+  <footer id="footer">
+    <button id="loginLink" class="linklike hidden" type="button">Entrar como admin</button>
+    <button id="logoutLink" class="linklike hidden" type="button">Sair (admin)</button>
+    <form id="loginForm" class="hidden">
+      <input id="senha" type="password" placeholder="Senha de admin" autocomplete="current-password" aria-label="Senha de admin" required>
+      <button type="submit">Entrar</button>
+    </form>
+    <div id="loginError" class="error hidden" role="alert"></div>
+  </footer>
 </main>
 <script src="/static/lista.js"></script>
 </body>

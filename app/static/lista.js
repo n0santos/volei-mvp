@@ -16,6 +16,12 @@ let players = null;            // /api/players
 let me = Number(localStorage.getItem(ME_KEY)) || null;
 let inFlight = false;          // inscrição/desistência em andamento
 let shownPhase = null;         // fase desenhada em #action
+let loginActive = null;        // /api/admin: há senha de admin configurada? (null = ainda não sei)
+let loginOpen = false;         // formulário de senha aberto no rodapé
+let faltas = [];               // "Faltaram?" do dia (só admin)
+let faltasSeq = 0;
+let diasOpen = false;          // lista "dias anteriores" aberta
+let dias = [];
 
 const $ = id => document.getElementById(id);
 
@@ -96,6 +102,7 @@ async function doFetch() {
   try {
     accept(await api(API_URL));
     ensurePlayers();
+    refreshAdminData();
   } catch (e) {
     if (!data) showLoadError(e.status === 422 || e.status === 404 ? "Endereço de lista inválido" : "Sem conexão. Tentando de novo…");
   } finally {
@@ -307,8 +314,10 @@ function rows(entries) {
   return entries.map(e => {
     const label = labelText(e);
     const cls = ["garantido", "confirmado"].includes(e.label) ? "ok" : e.label === "aguarda sobra" ? "wait" : "";
+    const rm = data.admin
+      ? `<button class="rm" type="button" data-remove="${e.player_id}" aria-label="Tirar ${esc(e.name)} da lista">✕</button>` : "";
     return `<div class="row${e.player_id === me ? " me" : ""}">
-      <span class="who">${e.position}. ${esc(e.name)}</span><span class="tag ${cls}">${esc(label)}</span></div>`;
+      <span class="who">${e.position}. ${esc(e.name)}</span><span class="tag ${cls}">${esc(label)}</span>${rm}</div>`;
   }).join("");
 }
 
@@ -324,6 +333,7 @@ function render() {
     $("title").textContent = `Vôlei ${data.weekday_label} · ${hhmm(data.game_at)}`;
     renderBanner();
     renderLists();
+    renderAdmin();
   }
   if (!players) return;
   if (me && !myPlayer()) {  // id guardado que não existe mais (ou foi desativado)
@@ -349,6 +359,7 @@ function tick() {
   let delay = 1000;
   if (data) {
     renderBanner();
+    renderAdmin();  // o botão de começar a sessão aparece às 17:00 sem nova busca
     if (myPlayer()) {
       const before = shownPhase;
       renderAction();
@@ -386,6 +397,196 @@ async function ensurePlayers() {
     playersLoading = false;
   }
 }
+
+// ---------- admin ----------
+// Os blocos de admin só são redesenhados quando o HTML muda, para um aviso do servidor
+// não trocar o botão debaixo do dedo.
+function setHTML(el, html) {
+  if (el.dataset.h === html) return;
+  el.dataset.h = html;
+  el.innerHTML = html;
+}
+
+function setAdminError(msg) {
+  const el = $("adminError");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+
+function renderFooter() {
+  const known = !!data;
+  $("loginLink").classList.toggle("hidden", !(known && !data.admin) || loginOpen);
+  $("logoutLink").classList.toggle("hidden", !(known && data.admin && loginActive === true));
+  $("loginForm").classList.toggle("hidden", !(known && !data.admin) || !loginOpen);
+  if (known && data.admin) $("loginError").classList.add("hidden");
+}
+
+function renderAdmin() {
+  renderFooter();
+  const on = !!data.admin;
+  $("admin").classList.toggle("hidden", !on);
+  if (!on) return;
+  const dis = inFlight ? " disabled" : "";
+  const today = data.server_now.slice(0, 10);
+  let controls = `<button class="adm" type="button" data-adm="cancelar"${dis}>${data.cancelled ? "Desfazer" : "Marcar sem jogo"}</button>`;
+  if (!data.cancelled && data.day === today && nowMs() >= serverMs(data.closes_at)) {
+    controls += `<button class="big go" type="button" data-adm="sessao"${dis}>Começar a sessão de hoje com esta lista</button>`;
+  }
+  controls += `<button class="linklike" type="button" data-adm="dias">${diasOpen ? "esconder dias anteriores" : "dias anteriores"}</button>`;
+  setHTML($("adminControls"), controls);
+
+  setHTML($("faltasBox"), faltas.length
+    ? `<div class="adm-head">Faltaram?</div>
+       <div class="adm-help">Marque quem deu o nome e não foi. A pessoa fica suspensa no próximo jogo.</div>` +
+      faltas.map(f => `<label class="falta"><input type="checkbox" data-falta="${f.player_id}"${f.confirmada ? " checked" : ""}${dis}><span>${esc(f.name)}</span></label>`).join("")
+    : "");
+
+  setHTML($("diasBox"), diasOpen
+    ? dias.map(d => `<a class="dia" href="/lista/${esc(d.day)}">${esc(d.weekday_label)}${d.cancelled ? " · sem jogo" : ""}</a>`).join("")
+      || `<div class="empty">Nenhum dia</div>`
+    : "");
+}
+
+// Faltas só existem para dias que já começaram (o servidor devolve vazio sem sessão).
+async function loadFaltas() {
+  const seq = ++faltasSeq;
+  const day = data.day;
+  if (!data.admin || day > data.server_now.slice(0, 10)) {
+    faltas = [];
+    return;
+  }
+  try {
+    const r = await api(`/api/lista/${day}/faltas`);
+    if (seq === faltasSeq && data && data.day === day) faltas = r;
+  } catch (e) { /* mantém o que já está na tela */ }
+  if (data) renderAdmin();
+}
+
+async function refreshAdminData() {
+  if (!data) return;
+  if (!data.admin) { faltas = []; dias = []; diasOpen = false; return; }
+  if (loginActive === null) {
+    try { loginActive = (await api("/api/admin")).login_ativo; } catch (e) { /* tenta na próxima busca */ }
+  }
+  loadFaltas();
+}
+
+// Uma ação de admin por vez, com o mesmo trava-toque da inscrição.
+async function adminRun(fn) {
+  if (inFlight) return;
+  inFlight = true;
+  setAdminError("");
+  renderAdmin();
+  let leaving = false;
+  try {
+    leaving = (await fn()) === "leaving";
+  } catch (e) {
+    setAdminError(e.message);
+    if (e.status === 401) scheduleFetch();  // a sessão de admin expirou: os controles somem
+  } finally {
+    if (!leaving) { inFlight = false; if (data) render(); }
+  }
+}
+
+function findEntry(id) {
+  return [...data.members, ...data.others].find(e => e.player_id === id);
+}
+
+$("lists").addEventListener("click", e => {
+  const b = e.target.closest("[data-remove]");
+  if (!b || !data.admin) return;
+  const id = Number(b.dataset.remove);
+  const entry = findEntry(id);
+  if (!entry || !confirm(`Tirar ${entry.name} da lista?`)) return;
+  adminRun(async () => accept(await api(`/api/lista/${data.day}/remover`, {method: "POST", body: JSON.stringify({player_id: id})}), true));
+});
+
+$("adminControls").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  if (b.dataset.adm === "cancelar") {
+    adminRun(async () => {
+      const cancel = !data.cancelled, day = data.day;
+      await api(`/api/lista/${day}/cancelar`, {method: "POST", body: JSON.stringify({cancelled: cancel})});
+      // /lista pula um dia cancelado: vai para o endereço do dia, onde dá para desfazer.
+      if (cancel && /^\/lista\/?$/.test(location.pathname)) {
+        location.href = `/lista/${day}`;
+        return "leaving";
+      }
+      scheduleFetch();
+    });
+  } else if (b.dataset.adm === "sessao") {
+    adminRun(async () => {
+      await api(`/api/lista/${data.day}/sessao`, {method: "POST"});
+      location.href = "/";
+      return "leaving";
+    });
+  } else if (b.dataset.adm === "dias") {
+    diasOpen = !diasOpen;
+    renderAdmin();
+    if (diasOpen) {
+      api("/api/lista/dias").then(r => { dias = r; renderAdmin(); })
+        .catch(err => { diasOpen = false; setAdminError(err.message); renderAdmin(); });
+    }
+  }
+});
+
+$("faltasBox").addEventListener("change", e => {
+  const box = e.target.closest("[data-falta]");
+  if (!box) return;
+  const id = Number(box.dataset.falta);
+  const faltou = box.checked;
+  if (inFlight) { box.checked = !faltou; return; }
+  faltas = faltas.map(f => f.player_id === id ? {...f, confirmada: faltou} : f);
+  adminRun(async () => {
+    try {
+      faltas = await api(`/api/lista/${data.day}/faltas`, {method: "POST", body: JSON.stringify({player_id: id, faltou})});
+    } catch (err) {
+      $("faltasBox").dataset.h = "";  // desfaz a marca que o toque deixou na caixa
+      await loadFaltas();
+      throw err;
+    }
+  });
+});
+
+$("loginLink").addEventListener("click", () => {
+  loginOpen = true;
+  renderFooter();
+  $("senha").focus();
+});
+
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (inFlight) return;
+  inFlight = true;
+  $("loginError").classList.add("hidden");
+  try {
+    await api("/api/admin/login", {method: "POST", body: JSON.stringify({senha: $("senha").value})});
+    $("senha").value = "";
+    loginOpen = false;
+    loginActive = true;
+    scheduleFetch();  // o servidor passa a responder admin: true
+  } catch (err) {
+    $("loginError").textContent = err.message;
+    $("loginError").classList.remove("hidden");
+  } finally {
+    inFlight = false;
+    renderFooter();
+  }
+});
+
+$("logoutLink").addEventListener("click", async () => {
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    await api("/api/admin/logout", {method: "POST"});
+    scheduleFetch();
+  } catch (err) {
+    setAdminError(err.message);
+  } finally {
+    inFlight = false;
+  }
+});
 
 // ---------- eventos ----------
 $("search").addEventListener("input", renderResults);

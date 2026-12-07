@@ -9,4 +9,6 @@ services:
       - DB_PATH=/data/volei.db
       # senha dos árbitros do torneio; fica no .env da VM (fora do git)
       - ARBITRO_SENHA=${ARBITRO_SENHA:-}
+      # senha da admin da lista de presença; também fica no .env da VM
+      - ADMIN_SENHA=${ADMIN_SENHA:-}
     restart: unless-stopped
