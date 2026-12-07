@@ -113,7 +113,8 @@ Os não sócios têm disputado as vagas: às vezes, nos primeiros 10 segundos de
 
 ### Ligação com a noite de jogo
 - **Data na sessão:** `Session` ganha `game_date` (opcional).
-- **Botão de admin:** a partir das 17h, a `/lista` mostra para a admin o botão **"Começar a sessão de hoje com esta lista"**. Ele cria a sessão do dia (`game_date` = o dia) com os confirmados como pré-lista, usando a mesma lógica do `POST /api/sessions` com `player_ids`. *(Escolha de Claude.)*
+- **Sessão automática (pedido do Nico, 07/12):** num dia de jogo não cancelado, entre 17:00 e 21:00, o primeiro acesso a `/api/sessions/active` (tela da sessão) ou a `/api/lista` cria sozinho a sessão do dia com a lista fechada, se ainda não existir sessão com aquele `game_date`. Não há tarefa agendada: é criada no primeiro acesso. Uma sessão especial criada à mão antes das 17:00 não é tocada.
+- **Botão de admin (reserva):** a partir das 17h, a `/lista` mostra para a admin o botão **"Começar a sessão de hoje com esta lista"**. Ele cria a sessão do dia (`game_date` = o dia) com os confirmados como pré-lista, usando a mesma lógica do `POST /api/sessions` com `player_ids`. *(Escolha de Claude.)*
 - **Sessão criada pelo diálogo normal:** se for criada num dia de jogo, também recebe `game_date` = hoje.
 - **Mudanças depois de a sessão existir:**
   - Quem é promovido da espera entra na pré-lista da sessão do dia (`expected`).

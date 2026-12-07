@@ -103,7 +103,7 @@ As ações de admin têm senha. No rodapé da `/lista` (e em **⚙ Jogadores**, 
 
 - **Marcar sem jogo** (feriado, por exemplo) e **Desfazer**;
 - **✕** em cada linha, para tirar alguém da lista;
-- a partir das 17:00, **Começar a sessão de hoje com esta lista**, que cria a sessão da noite com os confirmados como pré-lista e abre a tela principal;
+- a partir das 17:00, **Começar a sessão de hoje com esta lista**, que abre a tela principal com a sessão da noite. Normalmente não é preciso: num dia de jogo, entre 17:00 e 21:00, o primeiro acesso à tela da sessão ou à `/lista` já cria a sessão sozinho, com os confirmados como pré-lista (a menos que já exista uma sessão do dia, por exemplo uma de modo especial criada à mão antes das 17:00);
 - **dias anteriores** (últimos 14 jogos), onde, num dia que teve sessão, aparece **Faltaram?**: quem estava confirmado e nunca teve "Chegou" marcado. Cada falta confirmada suspende a pessoa no próximo jogo ainda aberto;
 - mudar sócio/não sócio de quem já respondeu (a etiqueta em **⚙ Jogadores**).
 

@@ -443,3 +443,62 @@ def test_absences_only_after_the_game(client, db, clock):
 def test_list_payload_says_when_absences_open(client, db, clock):
     clock(datetime(2026, 12, 7, 12, 0))
     assert client.get(url(MON)).json()["absences_from"] == "2026-12-07T21:00:00"
+
+
+# --- Sessão automática: num dia de jogo, das 17:00 às 21:00, o primeiro acesso cria a sessão com a lista.
+
+def sessions_of(db, day):
+    db.expire_all()
+    return db.query(GameSession).filter_by(game_date=day).all()
+
+
+def test_auto_session_created_on_first_access_after_close(client, db, clock):
+    ids = [add_player(db, n) for n in ("Ana", "Bia", "Cris")]
+    sign_up_all(client, clock, WED, ids)
+
+    clock(datetime(2026, 12, 9, 16, 59))
+    assert client.get("/api/sessions/active").json() is None
+    assert sessions_of(db, WED) == []
+
+    clock(datetime(2026, 12, 9, 17, 0))
+    active = client.get("/api/sessions/active").json()
+    (s,) = sessions_of(db, WED)
+    assert active == {"id": s.id, "name": "Vôlei 09/12"}
+    assert s.active is True
+    assert expected_ids(db, s.id) == set(ids)
+
+
+def test_auto_session_also_from_list_page_and_only_once(client, db, clock):
+    ids = [add_player(db, n) for n in ("Ana", "Bia")]
+    sign_up_all(client, clock, WED, ids)
+    clock(datetime(2026, 12, 9, 18, 0))
+    assert client.get("/api/lista").status_code == 200
+    assert client.get("/api/lista").status_code == 200
+    client.get("/api/sessions/active")
+    assert len(sessions_of(db, WED)) == 1
+
+
+def test_auto_session_keeps_a_session_already_made_for_the_day(client, db, clock):
+    ids = [add_player(db, n) for n in ("Ana", "Bia")]
+    sign_up_all(client, clock, WED, ids)
+    clock(datetime(2026, 12, 9, 15, 0))
+    special = client.post("/api/sessions", json={"name": "Contra equipe", "player_ids": [], "opponents": ["X"]}).json()["id"]
+    clock(datetime(2026, 12, 9, 18, 0))
+    assert client.get("/api/sessions/active").json()["id"] == special
+    assert [s.id for s in sessions_of(db, WED)] == [special]
+
+
+def test_no_auto_session_outside_window_or_on_non_game_days(client, db, clock):
+    ids = [add_player(db, n) for n in ("Ana",)]
+    sign_up_all(client, clock, WED, ids)
+    clock(datetime(2026, 12, 9, 21, 0))
+    client.get("/api/sessions/active")
+    assert sessions_of(db, WED) == []
+    clock(datetime(2026, 12, 8, 18, 0))  # terça
+    client.get("/api/sessions/active")
+    assert db.query(GameSession).count() == 0
+    db.add(CancelledDay(game_date=FRI))
+    db.commit()
+    clock(datetime(2026, 12, 11, 18, 0))
+    client.get("/api/sessions/active")
+    assert db.query(GameSession).count() == 0

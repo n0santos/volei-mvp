@@ -116,6 +116,9 @@ def test_signup_response_is_the_list(client, db, clock):
     assert body["server_now"] == "2026-12-09T10:00:00.123456"
 
 
+# Às 18:00 de um dia de jogo o GET também abre a sessão da noite, e Session.created_at ainda usa
+# datetime.utcnow() (pré-existente).
+@pytest.mark.filterwarnings("ignore:datetime.datetime.utcnow:DeprecationWarning")
 def test_get_without_date_uses_current_game_day(client, db, clock):
     clock(datetime(2026, 12, 9, 21, 0))  # depois da virada: próximo jogo é sexta
     assert client.get("/api/lista").json()["day"] == "2026-12-11"

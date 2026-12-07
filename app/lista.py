@@ -199,6 +199,9 @@ def lista_day_page(data: date):
 @router.get("/api/lista")
 def get_current_list(request: Request, db: DBSession = Depends(get_db)):
     now = lista_service.now_local()
+    created = ensure_today_session(db, now)
+    if created is not None:
+        push(now.date(), created)
     return list_payload(db, current_game_day(now, cancelled_days(db)), now, request)
 
 
@@ -307,6 +310,24 @@ def set_cancelled(data: date, req: CancelUpdate, db: DBSession = Depends(get_db)
     # Suspensions are computed from the cancelled days, so other days' lists may have changed too.
     push(data)
     return {"day": data.isoformat(), "cancelled": req.cancelled}
+
+
+def ensure_today_session(db: DBSession, now: datetime) -> int | None:
+    """Opens tonight's session by itself: on a game day, from 17:00 (list closed) until 21:00,
+    the first access to the session screen or the list creates it from the closed list.
+
+    Never touches a day that already has a session (a special one made by hand, or one the admin
+    started), so the button stays only as a fallback. Returns the new session's id, or None.
+    """
+    today = now.date()
+    if not (at(today, CLOSE_TIME) <= now < at(today, SWITCH_TIME)):
+        return None
+    with WRITE_LOCK:
+        cancelled = cancelled_days(db)
+        if not is_game_day(today, cancelled) or latest_session(db, today) is not None:
+            return None
+        state = _day_state(db, today, now, suspended_ids(db, today, cancelled))
+        return open_session(db, f"Vôlei {today:%d/%m}", sorted(state.confirmed_ids), game_date=today).id
 
 
 @router.post("/api/lista/{data}/sessao", dependencies=[Depends(require_admin)])
