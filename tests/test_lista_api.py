@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -348,3 +348,50 @@ def test_signup_is_200_even_if_broadcast_fails(client, db, clock, monkeypatch):
     assert [e["player_id"] for e in r.json()["members"]] == [pid]
     clock(datetime(2026, 12, 9, 10, 2))
     assert withdraw(client, WED, pid).status_code == 200
+
+
+def test_signup_burst_does_not_freeze_on_a_small_pool(tmp_path, monkeypatch):
+    """The 10:00 race: more simultaneous signups than pooled connections must all get an answer.
+
+    Write routes used to be `async def` doing blocking DB work on the event loop: once the pool ran
+    out, the next request blocked the loop waiting for a connection that only finished requests
+    (whose cleanup needs the loop) could return, and the server froze.
+    """
+    import httpx
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'burst.db'}", connect_args={"check_same_thread": False},
+        pool_size=2, max_overflow=0, pool_timeout=2,
+    )
+    Base.metadata.create_all(engine)
+    Local = sessionmaker(bind=engine)
+
+    def override():
+        s = Local()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    with Local() as s:
+        s.add_all([Player(name=f"Avulso {i}", is_member=False) for i in range(8)])
+        s.commit()
+        ids = [p.id for p in s.scalars(select(Player))]
+    monkeypatch.delenv("ADMIN_SENHA", raising=False)
+    monkeypatch.setattr("app.services.lista.now_local", lambda: datetime(2026, 12, 9, 10, 0, 1))
+    app.dependency_overrides[get_db] = override
+
+    async def burst():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await asyncio.wait_for(asyncio.gather(*[
+                c.post(f"/api/lista/{WED.isoformat()}/inscrever", json={"player_id": pid}) for pid in ids * 2
+            ]), timeout=20)
+
+    try:
+        responses = asyncio.run(burst())
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+    codes = sorted(r.status_code for r in responses)
+    assert codes == [200] * 8 + [409] * 8
