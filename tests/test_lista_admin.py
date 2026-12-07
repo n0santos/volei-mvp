@@ -418,3 +418,28 @@ def test_absence_only_for_past_or_today_game_days(client, db, clock):
     assert db.query(Absence).count() == 0
     assert set_absence(client, WED, ana).status_code == 200  # hoje
     assert set_absence(client, MON, ana).status_code == 200
+
+
+def test_absences_only_after_the_game(client, db, clock):
+    ana = add_player(db, "Ana")
+    sign_up_all(client, clock, MON, [ana])
+    start_session(client, clock, MON)
+
+    clock(datetime(2026, 12, 7, 17, 10))  # lista fechada, jogo ainda não aconteceu
+    assert client.get(url(MON, "faltas")).json() == []
+    r = set_absence(client, MON, ana)
+    assert r.status_code == 400
+    assert r.json()["detail"] == "As faltas só podem ser marcadas depois do jogo, a partir das 21:00."
+    db.expire_all()
+    assert db.query(Absence).count() == 0
+
+    clock(datetime(2026, 12, 7, 21, 0))
+    assert client.get(url(MON, "faltas")).json() == [{"player_id": ana, "name": "Ana", "confirmada": False}]
+    assert set_absence(client, MON, ana).status_code == 200
+    db.expire_all()
+    assert db.query(Absence).count() == 1
+
+
+def test_list_payload_says_when_absences_open(client, db, clock):
+    clock(datetime(2026, 12, 7, 12, 0))
+    assert client.get(url(MON)).json()["absences_from"] == "2026-12-07T21:00:00"

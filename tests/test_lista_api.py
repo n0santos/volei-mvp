@@ -432,3 +432,14 @@ def test_simultaneous_start_session_creates_one_active_session(tmp_path, monkeyp
     assert len({r.json()["id"] for r in responses}) == 1
     with Local() as s:
         assert len(s.scalars(select(GameSession)).all()) == 1
+
+
+def test_list_players_without_score(client, db):
+    ana = add_player(db, "Ana")
+    add_player(db, "Bia", active=False)
+    db.get(Player, ana).score = 77
+    db.commit()
+    r = client.get("/api/lista/jogadores")
+    assert r.status_code == 200
+    assert r.json() == [{"id": ana, "name": "Ana", "gender": "X", "is_member": True}]
+    assert all("score" not in p for p in r.json())

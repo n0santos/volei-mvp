@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session as DBSession
+from sqlalchemy.orm import Session as DBSession, selectinload
 
 from .admin import is_admin, require_admin
 from .database import get_db
@@ -20,7 +20,7 @@ from .schemas import AbsenceUpdate, CancelUpdate, MemberUpdate, PlayerRef
 from .session_ops import open_session
 from .services import lista as lista_service
 from .services.lista import (
-    CLOSE_TIME, GAME_TIME, GAME_WEEKDAYS, OPEN_TIME, WITHDRAW_DEADLINE, ListState, SignupIn,
+    CLOSE_TIME, GAME_TIME, GAME_WEEKDAYS, OPEN_TIME, SWITCH_TIME, WITHDRAW_DEADLINE, ListState, SignupIn,
     at, compute_list, current_game_day, is_game_day, suspension_day,
 )
 
@@ -51,7 +51,9 @@ def day_state(db: DBSession, day: date, now: datetime) -> ListState:
 
 
 def _day_state(db: DBSession, day: date, now: datetime, suspended: set[int]) -> ListState:
-    signups = db.scalars(select(Signup).where(Signup.game_date == day)).all()
+    signups = db.scalars(
+        select(Signup).where(Signup.game_date == day).options(selectinload(Signup.player))
+    ).all()
     return compute_list([
         SignupIn(s.player_id, s.player.name, s.member, s.created_at, s.withdrawn_at, seq=s.id)
         for s in signups if s.player_id not in suspended
@@ -169,6 +171,7 @@ def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> d
         "closes_at": at(day, CLOSE_TIME).isoformat(),
         "withdraw_until": at(day, WITHDRAW_DEADLINE).isoformat(),
         "game_at": at(day, GAME_TIME).isoformat(),
+        "absences_from": at(day, SWITCH_TIME).isoformat(),
         "now": now.isoformat(timespec="seconds"),
         "cancelled": day in cancelled,
         "members": [asdict(e) for e in state.members],
@@ -199,7 +202,14 @@ def get_current_list(request: Request, db: DBSession = Depends(get_db)):
     return list_payload(db, current_game_day(now, cancelled_days(db)), now, request)
 
 
-# Registered before /api/lista/{data}, which would otherwise take "dias" as a date and answer 422.
+# Registered before /api/lista/{data}, which would otherwise take "jogadores"/"dias" as a date and answer 422.
+@router.get("/api/lista/jogadores")
+def list_players(db: DBSession = Depends(get_db)):
+    """The name search of the public list page: active players without their skill score."""
+    players = db.scalars(select(Player).where(Player.active.is_(True)).order_by(Player.name))
+    return [{"id": p.id, "name": p.name, "gender": p.gender, "is_member": p.is_member} for p in players]
+
+
 @router.get("/api/lista/dias", dependencies=[Depends(require_admin)])
 def recent_game_days(db: DBSession = Depends(get_db)):
     """The last game days up to today, most recent first, cancelled ones included and flagged."""
@@ -322,8 +332,18 @@ def start_session(data: date, now: datetime = Depends(arrival_time), db: DBSessi
     return {"id": session_id}
 
 
+ABSENCES_TOO_EARLY = "As faltas só podem ser marcadas depois do jogo, a partir das 21:00."
+
+
+def absences_open(day: date, now: datetime) -> bool:
+    """ "Faltaram?" only exists after the game: from 21:00 of that day on."""
+    return now >= at(day, SWITCH_TIME)
+
+
 def absences_payload(db: DBSession, day: date, now: datetime) -> list[dict]:
     """ "Faltaram?": confirmed players never checked in at the day's session, plus absences already confirmed."""
+    if not absences_open(day, now):
+        return []
     session = latest_session(db, day)
     if session is None:
         return []
@@ -349,6 +369,8 @@ def set_absence(data: date, req: AbsenceUpdate,
             raise HTTPException(404, "Jogador não encontrado")
         if not is_game_day(data, cancelled_days(db)) or data > now.date():
             raise HTTPException(400, "Só dá para marcar falta num dia de jogo que já aconteceu")
+        if not absences_open(data, now):
+            raise HTTPException(400, ABSENCES_TOO_EARLY)
         absence = db.scalars(select(Absence).where(
             Absence.player_id == req.player_id, Absence.game_date == data,
         )).first()

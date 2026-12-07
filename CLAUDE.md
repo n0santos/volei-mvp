@@ -26,7 +26,7 @@ There is no lint/format tooling configured in pyproject.toml.
 
 ## Architecture
 
-FastAPI monolith, server-rendered single page (`app/templates/index.html` + `app/static/app.js`) that polls state through a REST API and gets invalidated by a WebSocket "refresh" push (`/ws/{session_id}`) — the client refetches full state on that signal rather than receiving deltas. `app/main.py` holds every route; there's no router split.
+FastAPI monolith, server-rendered single page (`app/templates/index.html` + `app/static/app.js`) that polls state through a REST API and gets invalidated by a WebSocket "refresh" push (`/ws/{session_id}`) — the client refetches full state on that signal rather than receiving deltas. `app/main.py` holds the session/match/player routes; the other features have their own `APIRouter`s included by `main.py`: `app/lista.py` (attendance list), `app/admin.py` (admin login), `app/tournament*.py` (tournaments) and `app/arbitro.py` (referee).
 
 Persistence is SQLite (`volei.db`) via SQLAlchemy ORM (`app/models.py`), one `get_db()` session per request.
 

@@ -7,12 +7,13 @@ const FAST_TICK_WINDOW_MS = 120000;
 const REQUEST_TIMEOUT_MS = 10000;  // um pedido parado não pode travar as atualizações
 const OFFSET_SAMPLES = 5;
 const PLAYERS_RETRY_MS = 3000;
+const PLAYERS_REFRESH_MS = 10000;  // busca sem resultado: relê os jogadores no máximo a cada 10s
 
 let data = null;               // último JSON de /api/lista
 let dataServerMs = -Infinity;  // server_now do JSON aceito (para descartar respostas atrasadas)
 let offset = 0;                // hora do servidor − Date.now()
 let offsetSamples = [];        // últimas medidas (cada uma é um limite inferior: a resposta demorou)
-let players = null;            // /api/players
+let players = null;            // /api/lista/jogadores
 let me = Number(localStorage.getItem(ME_KEY)) || null;
 let inFlight = false;          // inscrição/desistência em andamento
 let shownPhase = null;         // fase desenhada em #action
@@ -157,6 +158,7 @@ function renderResults() {
     const n = normalize(p.name);
     return n.startsWith(q) || n.split(/\s+/).some(w => w.startsWith(q));
   });
+  if (!hits.length) refreshPlayers();  // pode ter sido cadastrado(a) depois que a página abriu
   box.innerHTML = hits.length
     ? hits.map(p => `<button class="result" type="button" data-id="${p.id}">${esc(p.name)}</button>`).join("")
     : `<div class="empty">Não achou seu nome? Peça para a admin te cadastrar.</div>`;
@@ -378,7 +380,20 @@ function tick() {
 }
 
 async function loadPlayers() {
-  players = await api("/api/players");
+  players = await api("/api/lista/jogadores");
+}
+
+// Busca sem resultado: relê a lista de jogadores (no máximo a cada PLAYERS_REFRESH_MS).
+let playersRefreshedAt = Date.now();
+async function refreshPlayers() {
+  if (!players || playersLoading || Date.now() - playersRefreshedAt < PLAYERS_REFRESH_MS) return;
+  playersLoading = true;
+  playersRefreshedAt = Date.now();
+  try {
+    players = await api("/api/lista/jogadores");
+    render();
+  } catch (e) { /* tenta de novo na próxima busca sem resultado */ }
+  finally { playersLoading = false; }
 }
 
 // Sem a lista de jogadores não há busca nem botão: tenta de novo até conseguir.
@@ -435,7 +450,7 @@ function renderAdmin() {
   controls += `<button class="linklike" type="button" data-adm="dias">${diasOpen ? "esconder dias anteriores" : "dias anteriores"}</button>`;
   setHTML($("adminControls"), controls);
 
-  setHTML($("faltasBox"), faltas.length
+  setHTML($("faltasBox"), faltas.length && absencesOpen()
     ? `<div class="adm-head">Faltaram?</div>
        <div class="adm-help">Marque quem deu o nome e não foi. A pessoa fica suspensa no próximo jogo.</div>` +
       faltas.map(f => `<label class="falta"><input type="checkbox" data-falta="${f.player_id}"${f.confirmada ? " checked" : ""}${dis}><span>${esc(f.name)}</span></label>`).join("")
@@ -447,11 +462,16 @@ function renderAdmin() {
     : "");
 }
 
-// Faltas só existem para dias que já começaram (o servidor devolve vazio sem sessão).
+// "Faltaram?" só depois do jogo: a partir das 21:00 do dia, na hora do servidor
+// (o servidor também devolve vazio antes disso, e sem sessão).
+function absencesOpen() {
+  return !!data && nowMs() >= serverMs(data.absences_from);
+}
+
 async function loadFaltas() {
   const seq = ++faltasSeq;
   const day = data.day;
-  if (!data.admin || day > data.server_now.slice(0, 10)) {
+  if (!data.admin || !absencesOpen()) {
     faltas = [];
     return;
   }
@@ -505,6 +525,7 @@ $("adminControls").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
   if (b.dataset.adm === "cancelar") {
+    if (!data.cancelled && !confirm("Marcar este dia como sem jogo? A lista some para todo mundo.")) return;
     adminRun(async () => {
       const cancel = !data.cancelled, day = data.day;
       await api(`/api/lista/${day}/cancelar`, {method: "POST", body: JSON.stringify({cancelled: cancel})});
@@ -537,6 +558,13 @@ $("faltasBox").addEventListener("change", e => {
   const id = Number(box.dataset.falta);
   const faltou = box.checked;
   if (inFlight) { box.checked = !faltou; return; }
+  if (faltou) {
+    const f = faltas.find(x => x.player_id === id);
+    if (!confirm(`Confirmar que ${f ? f.name : "esta pessoa"} faltou? A pessoa fica suspensa no próximo jogo.`)) {
+      box.checked = false;
+      return;
+    }
+  }
   faltas = faltas.map(f => f.player_id === id ? {...f, confirmada: faltou} : f);
   adminRun(async () => {
     try {
