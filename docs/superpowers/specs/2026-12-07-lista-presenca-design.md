@@ -80,8 +80,8 @@ NÃO SÓCIOS (9)
 
 ### Dias e horários
 - **Dias:** segunda, quarta e sexta, às 18:30. O fechamento é às 17:00 e o prazo de desistência às 17:30. Tudo no fuso `America/Sao_Paulo`, em constantes fáceis de mudar.
-- **Abertura:** a lista de um dia abre às 21:00 do dia de jogo anterior que não foi cancelado (por exemplo, a de quarta abre segunda às 21:00; com a quarta cancelada, a de sexta abre segunda às 21:00). *(Escolha de Claude: "logo depois do jogo anterior", com 21:00 fixo.)*
-- **Lista "atual" (`/lista`):** é a do dia de jogo de hoje até as 21:00, e depois a do próximo dia de jogo. Assim ninguém fica sem lista entre 18:30 e 21:00, e a admin pode começar a sessão na quadra.
+- **Abertura:** a lista de cada dia de jogo abre às **10:00 do próprio dia** (decisão do Nico). Antes disso não dá para se inscrever.
+- **Lista "atual" (`/lista`):** é a do dia de jogo de hoje até as 21:00, e depois a do próximo dia de jogo não cancelado. Assim a admin pode começar a sessão na quadra. Antes das 10:00, a página mostra "A lista de qua 09/12 abre às 10:00", sem botão.
 - **Dias anteriores:** cada dia tem seu endereço (`/lista/AAAA-MM-DD`). A admin acessa os dias passados por um link "dias anteriores" (últimos 14 dias), que é onde confirma as faltas. *(Escolha de Claude.)*
 - **Dia cancelado:** a admin pode marcar um dia como "sem jogo", por exemplo num feriado. A página mostra "Sem jogo neste dia" e a lista atual pula para o dia seguinte. *(Escolha de Claude: sem isso, a suspensão de "próximo jogo" cairia num feriado.)*
   - As inscrições do dia cancelado ficam guardadas, mas não contam. Se a admin desfizer o cancelamento, elas voltam como estavam.
