@@ -1,0 +1,379 @@
+// Página do jogador da lista de presença (/lista e /lista/AAAA-MM-DD).
+const ME_KEY = "volei.me";
+const API_URL = location.pathname.replace(/^\/lista/, "/api/lista").replace(/\/$/, "");
+const FETCH_GAP_MS = 500;      // no máximo uma busca a cada 0,5s
+const RELOAD_MS = 60000;       // vira etiquetas às 17:00/17:30 sem aviso do servidor
+const FAST_TICK_WINDOW_MS = 120000;
+
+let data = null;               // último JSON de /api/lista
+let dataServerMs = -Infinity;  // server_now do JSON aceito (para descartar respostas atrasadas)
+let offset = 0;                // hora do servidor − Date.now()
+let players = null;            // /api/players
+let me = Number(localStorage.getItem(ME_KEY)) || null;
+let inFlight = false;          // inscrição/desistência em andamento
+let shownPhase = null;         // fase desenhada em #action
+
+const $ = id => document.getElementById(id);
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
+}
+
+function normalize(s) {
+  return String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+}
+
+async function api(url, options={}) {
+  const r = await fetch(url, {headers: {"Content-Type":"application/json"}, ...options});
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(body.detail || "Erro, tente de novo");
+    err.status = r.status;
+    throw err;
+  }
+  return body;
+}
+
+// As datas do servidor vêm sem fuso, na hora de São Paulo. Todas são lidas como se
+// fossem UTC e só comparadas entre si e com Date.now() + offset: o fuso do celular
+// nunca entra na conta.
+function serverMs(iso) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3})\d*)?)?/.exec(iso);
+  if (!m) return NaN;
+  const ms = m[7] ? Number(m[7].padEnd(3, "0")) : 0;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0), ms);
+}
+
+const nowMs = () => Date.now() + offset;
+const hhmm = iso => iso.slice(11, 16);
+
+// `own`: resposta da própria inscrição/desistência, sempre aceita. Uma busca que o servidor
+// atendeu entre o horário do pedido e a gravação teria server_now maior e a lista sem ela.
+function accept(payload, own = false) {
+  const t = serverMs(payload.server_now);
+  if (t < dataServerMs && !own) return;  // resposta mais velha que a que já está na tela
+  offset = t - Date.now();
+  dataServerMs = t;
+  data = payload;
+  $("loadError").classList.add("hidden");
+  render();
+}
+
+// ---------- busca do estado (agrupada) ----------
+let lastFetch = 0, fetchTimer = null, fetching = false, fetchAgain = false;
+
+function scheduleFetch() {
+  if (fetching) { fetchAgain = true; return; }
+  if (fetchTimer) return;
+  fetchTimer = setTimeout(doFetch, Math.max(0, lastFetch + FETCH_GAP_MS - Date.now()));
+}
+
+async function doFetch() {
+  fetchTimer = null;
+  fetching = true;
+  lastFetch = Date.now();
+  try {
+    accept(await api(API_URL));
+  } catch (e) {
+    if (!data) showLoadError(e.status === 422 || e.status === 404 ? "Endereço de lista inválido" : "Sem conexão. Tentando de novo…");
+  } finally {
+    fetching = false;
+    if (fetchAgain) { fetchAgain = false; scheduleFetch(); }
+  }
+}
+
+function showLoadError(msg) {
+  $("loadError").textContent = msg;
+  $("loadError").classList.remove("hidden");
+}
+
+// ---------- WebSocket ----------
+function connectWS() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/lista`);
+  ws.onopen = () => scheduleFetch();  // pode ter perdido avisos enquanto estava fora
+  ws.onmessage = e => {
+    try { if (JSON.parse(e.data).type === "refresh") scheduleFetch(); } catch (_) {}
+  };
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+
+// ---------- quem sou eu ----------
+function myPlayer() {
+  return players && me ? players.find(p => p.id === me) : null;
+}
+
+function forgetMe() {
+  me = null;
+  shownPhase = null;
+  localStorage.removeItem(ME_KEY);
+  $("search").value = "";
+  setError("");
+  render();
+}
+
+function choose(id) {
+  me = id;
+  shownPhase = null;
+  localStorage.setItem(ME_KEY, String(id));
+  setError("");
+  render();
+}
+
+function renderResults() {
+  const q = normalize($("search").value);
+  const box = $("results");
+  if (!q || !players) { box.innerHTML = ""; return; }
+  const hits = players.filter(p => {
+    const n = normalize(p.name);
+    return n.startsWith(q) || n.split(/\s+/).some(w => w.startsWith(q));
+  });
+  box.innerHTML = hits.length
+    ? hits.map(p => `<button class="result" type="button" data-id="${p.id}">${esc(p.name)}</button>`).join("")
+    : `<div class="empty">Não achou seu nome? Peça para a admin te cadastrar.</div>`;
+}
+
+async function answerMember(isMember) {
+  const buttons = [...document.querySelectorAll("#action button")];
+  buttons.forEach(b => b.disabled = true);
+  try {
+    const r = await api(`/api/players/${me}/socio`, {method: "POST", body: JSON.stringify({is_member: isMember})});
+    const p = myPlayer();
+    if (p) p.is_member = r.is_member;
+    setError("");
+  } catch (e) {
+    setError(e.message);
+    await loadPlayers().catch(() => {});
+  } finally {
+    shownPhase = null;
+    render();
+  }
+}
+
+// ---------- botão principal ----------
+function myEntry() {
+  if (!data || !me) return null;
+  return [...data.members, ...data.others].find(e => e.player_id === me) || null;
+}
+
+function phase() {
+  const p = myPlayer();
+  if (p.is_member === null || p.is_member === undefined) return "member?";
+  if (data.cancelled) return "cancelled";
+  if (data.suspended_ids.includes(me)) return "suspended";
+  const now = nowMs();
+  const entry = myEntry();
+  if (entry) {
+    if (entry.label === "confirmado" && now >= serverMs(data.withdraw_until) && !data.admin) return "locked";
+    return "withdraw";
+  }
+  if (now >= serverMs(data.game_at)) return "over";
+  if (now < serverMs(data.opens_at)) return "countdown";
+  return "signup";
+}
+
+function countdownText() {
+  const left = Math.max(0, Math.ceil((serverMs(data.opens_at) - nowMs()) / 1000));
+  const h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
+  const ss = String(s).padStart(2, "0");
+  return h ? `abre em ${h}:${String(m).padStart(2, "0")}:${ss}` : `abre em ${m}:${ss}`;
+}
+
+// Redesenha só quando a fase muda: um botão recriado a cada aviso do servidor
+// (vários por segundo às 10h) poderia engolir o toque.
+function renderAction() {
+  const ph = phase();
+  if (ph === shownPhase) return;
+  shownPhase = ph;
+  const box = $("action");
+  const notice = text => `<div class="notice">${esc(text)}</div>`;
+  switch (ph) {
+    case "member?":
+      box.innerHTML = `<div class="question">Você é sócio(a) do clube?</div>
+        <button class="big go" type="button" data-member="1">Sim, sou sócio(a)</button>
+        <button class="big neutral" type="button" data-member="0">Não sou sócio(a)</button>`;
+      break;
+    case "cancelled": box.innerHTML = notice("Sem jogo neste dia"); break;
+    case "suspended": box.innerHTML = notice("Você está suspenso(a) neste jogo"); break;
+    case "locked": box.innerHTML = notice("Não dá mais para desistir pelo app. Fale com a admin"); break;
+    case "over": box.innerHTML = notice("A lista deste jogo já foi encerrada"); break;
+    case "withdraw":
+      box.innerHTML = `<button id="mainBtn" class="big no" type="button">DESISTIR</button>`;
+      break;
+    case "countdown":
+      box.innerHTML = `<button id="mainBtn" class="big go" type="button" disabled>✋ VOU HOJE<span id="countdown" class="countdown">${countdownText()}</span></button>`;
+      break;
+    case "signup":
+      box.innerHTML = `<button id="mainBtn" class="big go" type="button">✋ VOU HOJE</button>`;
+      break;
+  }
+  if (inFlight && $("mainBtn")) $("mainBtn").disabled = true;
+}
+
+function labelText(e) {
+  return data.closed && e.label === "espera" && e.wait_position ? `espera ${e.wait_position}` : e.label;
+}
+
+function renderStatus() {
+  const entry = myEntry();
+  const p = myPlayer();
+  let text = "";
+  if (entry) {
+    const fem = p && p.gender === "F";
+    const ord = `${fem ? "a" : "o"} ${entry.position}${fem ? "ª" : "º"}`;
+    text = `Você é ${ord} dos ${entry.member ? "sócios" : "não sócios"} · ${labelText(entry)}`;
+  } else if (!data.cancelled && ["signup", "countdown"].includes(shownPhase)) {
+    text = "Você ainda não está na lista";
+  }
+  $("status").textContent = text;
+}
+
+async function act(kind) {
+  const btn = $("mainBtn");
+  if (!btn || inFlight) return;
+  if (kind === "desistir" && !confirm("Tem certeza? Sua vaga vai para o próximo.")) return;
+  inFlight = true;
+  btn.disabled = true;
+  setError("");
+  try {
+    accept(await api(`/api/lista/${data.day}/${kind}`, {method: "POST", body: JSON.stringify({player_id: me})}), true);
+  } catch (e) {
+    if (kind === "inscrever" && e.status === 404) {  // jogador desativado ou apagado
+      inFlight = false;
+      forgetMe();
+      setError(e.message);
+      return;
+    }
+    setError(e.message);
+    scheduleFetch();  // ex.: 409 "já está na lista" — mostra o estado real
+  } finally {
+    inFlight = false;
+    shownPhase = null;
+    if (data) render();
+  }
+}
+
+// Com jogador escolhido o erro aparece abaixo do botão; sem ele (ex.: 404 que limpou
+// volei.me), abaixo da busca.
+function setError(msg) {
+  for (const id of ["error", "pickError"]) $(id).classList.add("hidden");
+  if (!msg) return;
+  const el = $(me ? "error" : "pickError");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+// ---------- cabeçalho e lista ----------
+function renderBanner() {
+  const b = $("banner");
+  const now = nowMs();
+  let text = "";
+  if (!data.cancelled) {
+    if (now < serverMs(data.opens_at)) {
+      text = `A lista de ${data.weekday_label} abre às ${hhmm(data.opens_at)}`;
+    } else if (now < serverMs(data.closes_at)) {
+      const mins = Math.max(0, Math.ceil((serverMs(data.closes_at) - now) / 60000));
+      text = `Lista fecha às <b>${hhmm(data.closes_at)}</b> (faltam ${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")})`;
+    }
+  }
+  b.innerHTML = text;
+  b.classList.toggle("hidden", !text);
+}
+
+function rows(entries) {
+  if (!entries.length) return `<div class="empty">Ninguém ainda</div>`;
+  return entries.map(e => {
+    const label = labelText(e);
+    const cls = ["garantido", "confirmado"].includes(e.label) ? "ok" : e.label === "aguarda sobra" ? "wait" : "";
+    return `<div class="row${e.player_id === me ? " me" : ""}">
+      <span class="who">${e.position}. ${esc(e.name)}</span><span class="tag ${cls}">${esc(label)}</span></div>`;
+  }).join("");
+}
+
+function renderLists() {
+  $("membersHead").textContent = `SÓCIOS (${data.members.length}/16)`;
+  $("othersHead").textContent = `NÃO SÓCIOS (${data.others.length})`;
+  $("members").innerHTML = rows(data.members);
+  $("others").innerHTML = rows(data.others);
+}
+
+function render() {
+  if (data) {
+    $("title").textContent = `Vôlei ${data.weekday_label} · ${hhmm(data.game_at)}`;
+    renderBanner();
+    renderLists();
+  }
+  if (!players) return;
+  if (me && !myPlayer()) {  // id guardado que não existe mais (ou foi desativado)
+    me = null;
+    localStorage.removeItem(ME_KEY);
+  }
+  const p = myPlayer();
+  $("pick").classList.toggle("hidden", !!p);
+  $("me").classList.toggle("hidden", !p);
+  if (!p) { renderResults(); return; }
+  $("myName").textContent = p.name;
+  if (!data) return;
+  renderAction();
+  renderStatus();
+}
+
+// ---------- relógio ----------
+// Só troca o texto da contagem; o botão é redesenhado apenas quando a fase muda
+// (às 10:00:00 pela hora do servidor), para não engolir um toque.
+let tickTimer = null;
+function tick() {
+  clearTimeout(tickTimer);
+  let delay = 1000;
+  if (data) {
+    renderBanner();
+    if (myPlayer()) {
+      const before = shownPhase;
+      renderAction();
+      if (shownPhase !== before) renderStatus();
+      else if (shownPhase === "countdown") $("countdown").textContent = countdownText();
+    }
+    const left = serverMs(data.opens_at) - nowMs();
+    if (left > 0) {
+      delay = left <= FAST_TICK_WINDOW_MS ? 200 : 1000;
+      delay = Math.min(delay, left + 1);  // acorda logo depois de 10:00:00.000
+    }
+  }
+  tickTimer = setTimeout(tick, delay);
+}
+
+async function loadPlayers() {
+  players = await api("/api/players");
+}
+
+// ---------- eventos ----------
+$("search").addEventListener("input", renderResults);
+$("results").addEventListener("click", e => {
+  const b = e.target.closest("[data-id]");
+  if (b) choose(Number(b.dataset.id));
+});
+$("notMe").addEventListener("click", () => { forgetMe(); $("search").focus(); });
+$("action").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  if (b.dataset.member !== undefined) answerMember(b.dataset.member === "1");
+  else if (b.id === "mainBtn") act(shownPhase === "withdraw" ? "desistir" : "inscrever");
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { scheduleFetch(); tick(); }
+});
+
+(async function start() {
+  connectWS();
+  scheduleFetch();
+  setInterval(scheduleFetch, RELOAD_MS);
+  try {
+    await loadPlayers();
+  } catch (e) {
+    showLoadError("Sem conexão. Recarregue a página.");
+  }
+  render();
+  tick();
+})();

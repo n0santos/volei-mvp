@@ -2,9 +2,11 @@
 import logging
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DBSession
@@ -157,6 +159,19 @@ def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> d
         "admin": is_admin(request),
         "server_now": now.isoformat(timespec="microseconds"),
     }
+
+
+LISTA_PAGE = Path(__file__).parent / "templates" / "lista.html"
+
+
+@router.get("/lista", response_class=HTMLResponse)
+def lista_page():
+    return LISTA_PAGE.read_text()
+
+
+@router.get("/lista/{data}", response_class=HTMLResponse)
+def lista_day_page(data: date):
+    return LISTA_PAGE.read_text()
 
 
 @router.get("/api/lista")
