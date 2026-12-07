@@ -71,3 +71,64 @@ def test_same_instant_tie_broken_by_seq():
 def test_resignup_goes_to_the_end():
     s = [su(1, True, 0, out=datetime(2026, 12, 9, 11, 0)), su(2, True, 5), SignupIn(1, "P1", True, datetime(2026, 12, 9, 12, 0))]
     assert [e.player_id for e in compute_list(s, DAY, BEFORE).members] == [2, 1]
+
+
+CLOSE = datetime(2026, 12, 9, 17, 0)
+
+
+def test_signup_exactly_at_close_is_in_base():
+    # 17 sócios + 7 não sócios antes; não sócio às 17:00 entra na conta do fechamento (n = 8),
+    # não como chegada tardia (que encontraria 24 confirmados e iria para a espera)
+    s = [su(i, True, i) for i in range(17)] + [su(100+i, False, 100+i) for i in range(7)]
+    s.append(SignupIn(50, "Hora H", False, CLOSE, seq=50))
+    st = compute_list(s, DAY, AFTER)
+    assert 50 in st.confirmed_ids and 16 not in st.confirmed_ids
+
+
+def test_withdrawal_exactly_at_close_removed_before_allocation():
+    s = [su(i, True, i) for i in range(17)] + [su(100+i, False, 100+i) for i in range(8)]
+    s[0] = su(0, True, 0, out=CLOSE)
+    st = compute_list(s, DAY, AFTER)
+    assert 0 not in st.confirmed_ids
+    assert [e.player_id for e in st.members] == list(range(1, 17))
+
+
+def test_now_equal_close_is_closed():
+    st = compute_list([su(i, True, i) for i in range(3)], DAY, CLOSE)
+    assert st.closed and st.confirmed_ids == {0, 1, 2}
+
+
+def test_before_close_signup_and_withdrawal_at_now():
+    s = [su(1, True, 0, out=BEFORE), SignupIn(2, "P2", True, BEFORE)]
+    assert [e.player_id for e in compute_list(s, DAY, BEFORE).members] == [2]
+
+
+def test_after_close_positions_and_wait_positions():
+    s = [su(i, True, i) for i in range(18)] + [su(100+i, False, 100+i) for i in range(8)]
+    s[3] = su(3, True, 3, out=datetime(2026, 12, 9, 17, 10))
+    st = compute_list(s, DAY, AFTER)
+    assert [e.player_id for e in st.members] == [0, 1, 2] + list(range(4, 18))
+    assert [e.position for e in st.members] == list(range(1, 18))
+    assert labels(st.members) == ["confirmado"]*16 + ["espera"]
+    assert [e.wait_position for e in st.members] == [None]*16 + [1]
+    others = [su(i, True, i) for i in range(10)] + [su(100+i, False, 100+i) for i in range(15)]
+    st2 = compute_list(others, DAY, AFTER)
+    assert [e.position for e in st2.others] == list(range(1, 16))
+    assert [e.wait_position for e in st2.others] == [None]*12 + [1, 2, 3]
+
+
+def test_late_nonmember_turned_away_by_cap_while_room_left():
+    s = [su(i, True, i) for i in range(10)] + [su(100+i, False, 100+i) for i in range(12)]
+    s.append(SignupIn(60, "Tarde N", False, datetime(2026, 12, 9, 17, 15), seq=60))
+    s.append(SignupIn(61, "Tarde S", True, datetime(2026, 12, 9, 17, 20), seq=61))
+    st = compute_list(s, DAY, AFTER)
+    assert 60 not in st.confirmed_ids and st.others[-1].label == "espera" and st.others[-1].wait_position == 1
+    assert 61 in st.confirmed_ids and len(st.confirmed_ids) == 23
+
+
+def test_waitlisted_withdrawal_after_close_only_removes():
+    s = [su(i, True, i) for i in range(18)] + [su(100+i, False, 100+i) for i in range(8)]
+    s[16] = su(16, True, 16, out=datetime(2026, 12, 9, 17, 10))
+    st = compute_list(s, DAY, AFTER)
+    assert st.confirmed_ids == set(range(16)) | set(range(100, 108))
+    assert [(e.player_id, e.position, e.wait_position) for e in st.members if e.label == "espera"] == [(17, 17, 1)]

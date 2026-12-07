@@ -1,4 +1,4 @@
-"""Calendário da lista de presença: dias de jogo e janelas. Funções puras, sem DB."""
+"""Lista de presença: calendário dos dias de jogo, janelas e cálculo das vagas. Funções puras, sem DB."""
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -123,7 +123,8 @@ def compute_list(signups: list[SignupIn], day: date, now: datetime) -> ListState
         total = len(confirmed[True]) + len(confirmed[False])
         return total < MAX_TOTAL and (member or len(confirmed[False]) < NONMEMBER_MAX)
 
-    # Eventos depois do fechamento: (horário, seq, tipo) com entrada (0) antes de saída (1).
+    # Eventos depois do fechamento, ordenados por (horário, seq, tipo): no mesmo instante decide o seq
+    # entre inscrições diferentes; o tipo (entrada 0, saída 1) só desempata eventos da mesma inscrição.
     events = [(s.created_at, s.seq, 0, s) for s in ordered if close < s.created_at <= now]
     events += [(s.withdrawn_at, s.seq, 1, s) for s in ordered
                if s.withdrawn_at is not None and close < s.withdrawn_at <= now]
