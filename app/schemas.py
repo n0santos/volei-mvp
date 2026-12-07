@@ -122,3 +122,12 @@ class PlayerRef(BaseModel):
 
 class MemberUpdate(BaseModel):
     is_member: bool
+
+
+class CancelUpdate(BaseModel):
+    cancelled: bool
+
+
+class AbsenceUpdate(BaseModel):
+    player_id: int
+    faltou: bool

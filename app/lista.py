@@ -1,7 +1,7 @@
 """Attendance list API for players: sign up, withdraw, member answer and live refresh."""
 import logging
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
@@ -10,12 +10,13 @@ from sqlalchemy.orm import Session as DBSession
 
 from .admin import is_admin, require_admin
 from .database import get_db
-from .models import Absence, CancelledDay, Player, Signup
-from .realtime import broadcast_lista, lista_connections
-from .schemas import MemberUpdate, PlayerRef
+from .models import Absence, Attendance, CancelledDay, Player, Session as GameSession, Signup
+from .realtime import broadcast, broadcast_lista, lista_connections
+from .schemas import AbsenceUpdate, CancelUpdate, MemberUpdate, PlayerRef
+from .session_ops import open_session
 from .services import lista as lista_service
 from .services.lista import (
-    CLOSE_TIME, GAME_TIME, OPEN_TIME, WITHDRAW_DEADLINE, ListState, SignupIn,
+    CLOSE_TIME, GAME_TIME, GAME_WEEKDAYS, OPEN_TIME, WITHDRAW_DEADLINE, ListState, SignupIn,
     at, compute_list, current_game_day, is_game_day, suspension_day,
 )
 
@@ -24,6 +25,7 @@ log = logging.getLogger(__name__)
 
 WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 ALREADY_IN = "Você já está na lista"
+RECENT_GAME_DAYS = 14
 
 
 def cancelled_days(db: DBSession) -> set[date]:
@@ -58,12 +60,68 @@ def active_signup(db: DBSession, day: date, player_id: int) -> Signup | None:
     )).first()
 
 
-async def after_list_change(db: DBSession, day: date) -> None:
-    # Runs after the commit: a failure here must not turn a saved signup into an error response.
+def weekday_label(day: date) -> str:
+    return f"{WEEKDAYS[day.weekday()]} {day:%d/%m}"
+
+
+def latest_session(db: DBSession, day: date) -> GameSession | None:
+    """The session that counts for a game day: the last one created with that game_date."""
+    return db.scalars(
+        select(GameSession).where(GameSession.game_date == day).order_by(GameSession.id.desc())
+    ).first()
+
+
+def sync_session(db: DBSession, day: date, now: datetime) -> int | None:
+    """Brings the pre-list of the day's session in line with the closed list; returns its id if it changed.
+
+    Confirmed players without an Attendance get one as "expected"; players who signed up that day but
+    are no longer confirmed lose theirs while still "expected". Anyone without a Signup that day
+    ("+ fora da lista") and anyone already marked otherwise is left alone.
+    """
+    session = latest_session(db, day)
+    if session is None:
+        return None
+    state = day_state(db, day, now)
+    if not state.closed:  # before 17:00 nobody is confirmed yet
+        return None
+    signed_up = set(db.scalars(select(Signup.player_id).where(Signup.game_date == day)))
+    rows = {a.player_id: a for a in db.scalars(select(Attendance).where(Attendance.session_id == session.id))}
+    changed = False
+    for pid in sorted(state.confirmed_ids - rows.keys()):
+        db.add(Attendance(session_id=session.id, player_id=pid, status="expected"))
+        changed = True
+    for pid, a in rows.items():
+        if a.status == "expected" and pid in signed_up and pid not in state.confirmed_ids:
+            db.delete(a)
+            changed = True
+    if changed:
+        db.commit()
+    return session.id if changed else None
+
+
+async def notify(day: date, session_id: int | None = None) -> None:
+    # Called after the commit: a failed push must not turn a saved change into an error response.
+    if session_id is not None:
+        try:
+            await broadcast(session_id)
+        except Exception:
+            log.exception("Falha ao avisar as páginas da sessão %s", session_id)
     try:
         await broadcast_lista()
     except Exception:
         log.exception("Falha ao avisar as páginas da lista (%s)", day)
+
+
+async def after_list_change(db: DBSession, day: date) -> None:
+    # Runs after the write is committed, in its own transaction: if the sync fails, the write
+    # still stands and the response is still a success; the next list change syncs again.
+    session_id = None
+    try:
+        session_id = sync_session(db, day, lista_service.now_local())
+    except Exception:
+        db.rollback()
+        log.exception("Falha ao sincronizar a sessão com a lista (%s)", day)
+    await notify(day, session_id)
 
 
 def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> dict:
@@ -72,7 +130,7 @@ def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> d
     state = _day_state(db, day, now, suspended)
     return {
         "day": day.isoformat(),
-        "weekday_label": f"{WEEKDAYS[day.weekday()]} {day:%d/%m}",
+        "weekday_label": weekday_label(day),
         "opens_at": at(day, OPEN_TIME).isoformat(),
         "closes_at": at(day, CLOSE_TIME).isoformat(),
         "withdraw_until": at(day, WITHDRAW_DEADLINE).isoformat(),
@@ -92,6 +150,20 @@ def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> d
 def get_current_list(request: Request, db: DBSession = Depends(get_db)):
     now = lista_service.now_local()
     return list_payload(db, current_game_day(now, cancelled_days(db)), now, request)
+
+
+# Registered before /api/lista/{data}, which would otherwise take "dias" as a date and answer 422.
+@router.get("/api/lista/dias", dependencies=[Depends(require_admin)])
+def recent_game_days(db: DBSession = Depends(get_db)):
+    """The last game days up to today, most recent first, cancelled ones included and flagged."""
+    cancelled = cancelled_days(db)
+    day = lista_service.now_local().date()
+    days = []
+    while len(days) < RECENT_GAME_DAYS:
+        if day.weekday() in GAME_WEEKDAYS:
+            days.append({"day": day.isoformat(), "weekday_label": weekday_label(day), "cancelled": day in cancelled})
+        day -= timedelta(days=1)
+    return days
 
 
 @router.get("/api/lista/{data}")
@@ -141,6 +213,93 @@ async def withdraw(data: date, req: PlayerRef, request: Request, db: DBSession =
     db.commit()
     await after_list_change(db, data)
     return list_payload(db, data, now, request)
+
+
+@router.post("/api/lista/{data}/remover", dependencies=[Depends(require_admin)])
+async def remove(data: date, req: PlayerRef, request: Request, db: DBSession = Depends(get_db)):
+    """The admin takes someone off the list at any time; promotion follows as for a withdrawal."""
+    signup = active_signup(db, data, req.player_id)
+    if not signup:
+        raise HTTPException(404, "Essa pessoa não está na lista")
+    now = lista_service.now_local()
+    signup.withdrawn_at = now
+    db.commit()
+    await after_list_change(db, data)
+    return list_payload(db, data, now, request)
+
+
+@router.post("/api/lista/{data}/cancelar", dependencies=[Depends(require_admin)])
+async def set_cancelled(data: date, req: CancelUpdate, db: DBSession = Depends(get_db)):
+    existing = db.get(CancelledDay, data)
+    if req.cancelled and not existing:
+        db.add(CancelledDay(game_date=data))
+    elif not req.cancelled and existing:
+        db.delete(existing)
+    try:
+        db.commit()
+    except IntegrityError:  # two taps at once: the other request already cancelled it
+        db.rollback()
+    # Suspensions are computed from the cancelled days, so other days' lists may have changed too.
+    await notify(data)
+    return {"day": data.isoformat(), "cancelled": req.cancelled}
+
+
+@router.post("/api/lista/{data}/sessao", dependencies=[Depends(require_admin)])
+async def start_session(data: date, db: DBSession = Depends(get_db)):
+    now = lista_service.now_local()
+    cancelled = cancelled_days(db)
+    if not is_game_day(data, cancelled):
+        raise HTTPException(400, "Sem jogo neste dia")
+    if now < at(data, CLOSE_TIME):
+        raise HTTPException(400, "A sessão só pode começar depois que a lista fecha, às 17:00")
+    state = _day_state(db, data, now, suspended_ids(db, data, cancelled))
+    s = open_session(db, f"Vôlei {data:%d/%m}", sorted(state.confirmed_ids), game_date=data)
+    await notify(data, s.id)
+    return {"id": s.id}
+
+
+def absences_payload(db: DBSession, day: date, now: datetime) -> list[dict]:
+    """ "Faltaram?": confirmed players never checked in at the day's session, plus absences already confirmed."""
+    session = latest_session(db, day)
+    if session is None:
+        return []
+    arrived = set(db.scalars(select(Attendance.player_id).where(
+        Attendance.session_id == session.id, Attendance.arrived_at.is_not(None),
+    )))
+    confirmed = set(db.scalars(select(Absence.player_id).where(Absence.game_date == day)))
+    candidates = (day_state(db, day, now).confirmed_ids - arrived) | confirmed
+    players = db.scalars(select(Player).where(Player.id.in_(candidates)).order_by(Player.name))
+    return [{"player_id": p.id, "name": p.name, "confirmada": p.id in confirmed} for p in players]
+
+
+@router.get("/api/lista/{data}/faltas", dependencies=[Depends(require_admin)])
+def get_absences(data: date, db: DBSession = Depends(get_db)):
+    return absences_payload(db, data, lista_service.now_local())
+
+
+@router.post("/api/lista/{data}/faltas", dependencies=[Depends(require_admin)])
+async def set_absence(data: date, req: AbsenceUpdate, db: DBSession = Depends(get_db)):
+    if not db.get(Player, req.player_id):
+        raise HTTPException(404, "Jogador não encontrado")
+    now = lista_service.now_local()
+    absence = db.scalars(select(Absence).where(
+        Absence.player_id == req.player_id, Absence.game_date == data,
+    )).first()
+    if req.faltou and not absence:
+        absence = Absence(player_id=req.player_id, game_date=data, confirmed_at=now)
+        db.add(absence)
+    elif not req.faltou and absence:
+        db.delete(absence)
+    elif absence is None:  # un-confirming an absence that was never confirmed
+        return absences_payload(db, data, now)
+    affected = suspension_day(data, absence.confirmed_at, cancelled_days(db))
+    try:
+        db.commit()
+    except IntegrityError:  # two taps at once: the other request already confirmed it
+        db.rollback()
+    # The suspension day's list gains or loses this player's signup.
+    await after_list_change(db, affected)
+    return absences_payload(db, data, now)
 
 
 @router.post("/api/players/{player_id}/socio")

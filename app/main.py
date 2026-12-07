@@ -24,7 +24,10 @@ from .arbitro import router as arbitro_router, referee_guard
 from .admin import router as admin_router
 from .tournament_awards import router as tournament_awards_router
 from .realtime import connections, broadcast
-from .lista import router as lista_router
+from .lista import router as lista_router, cancelled_days
+from .session_ops import open_session
+from .services import lista as lista_service
+from .services.lista import is_game_day
 
 TEAM_SIZE = 6  # players per side
 
@@ -136,33 +139,12 @@ def update_player(player_id: int, data: PlayerCreate, db: DBSession = Depends(ge
 
 @app.post("/api/sessions")
 async def create_session(data: SessionCreate, db: DBSession = Depends(get_db)):
-    # Only one active session in the MVP.
-    old = db.execute(select(GameSession).where(GameSession.active == True)).scalars().all()
-    for s in old:
-        s.active = False
-
-    opponents = [o.strip() for o in (data.opponents or []) if o.strip()]
-    s = GameSession(
-        name=data.name,
-        opponents=json.dumps(opponents, ensure_ascii=False) if opponents else None,
-        team_affinity=bool(data.team_affinity) and not opponents,
+    today = lista_service.now_local().date()
+    s = open_session(
+        db, data.name, data.player_ids,
+        game_date=today if is_game_day(today, cancelled_days(db)) else None,
+        opponents=data.opponents, team_affinity=data.team_affinity,
     )
-    db.add(s)
-    db.flush()
-
-    if data.player_ids is not None:
-        players = db.execute(
-            select(Player).where(Player.id.in_(data.player_ids), Player.active == True)
-        ).scalars().all()
-    else:
-        players = db.execute(
-            select(Player).where(Player.active == True).order_by(Player.name)
-        ).scalars().all()
-
-    for p in players:
-        db.add(Attendance(session_id=s.id, player_id=p.id, status="expected"))
-
-    db.commit()
     await broadcast(s.id)
     return {"id": s.id}
 
