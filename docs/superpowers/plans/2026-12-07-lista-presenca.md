@@ -293,8 +293,8 @@ Run: `pytest -q`. Expected: tudo passa.
 ### Task 5: API da lista para o jogador
 
 **Files:**
-- Create: `app/lista.py` (router)
-- Modify: `app/main.py` (`include_router(lista_router)` **antes** da rota `/ws/{session_id}`; a ordem de registro importa porque `/ws/lista` também casaria com `/ws/{session_id}`)
+- Create: `app/lista.py` (router), `app/realtime.py`
+- Modify: `app/main.py` (`connections` e `broadcast` passam a morar em `app/realtime.py` e `main.py` os importa de lá, para `app/lista.py` usar `broadcast` sem import circular; `include_router(lista_router)` **antes** da rota `/ws/{session_id}`; a ordem de registro importa porque `/ws/lista` também casaria com `/ws/{session_id}`)
 - Test: `tests/test_lista_api.py`
 
 **Interfaces:**
@@ -303,10 +303,9 @@ Run: `pytest -q`. Expected: tudo passa.
   - `day_state(db, day: date, now: datetime) -> ListState`: carrega `Signup` do dia, **exclui inscrições de jogadores suspensos naquele dia** e chama `compute_list`.
   - `suspended_day_for(db, player_id, cancelled) -> set[date]`: datas de suspensão do jogador, calculadas com `suspension_day(a.game_date, a.confirmed_at, cancelled)` para cada `Absence`. Nada de data de suspensão guardada.
   - `cancelled_days(db) -> set[date]`.
-  - `async def broadcast_lista()`: envia `{"type": "refresh"}` a todos em `lista_connections: set[WebSocket]`.
+  - Em `app/realtime.py`: `connections`, `async def broadcast(session_id)` (movidos de `main.py`, sem mudar o comportamento), `lista_connections: set[WebSocket]` e `async def broadcast_lista()`, que envia `{"type": "refresh"}` a cada um e descarta os mortos.
   - `after_list_change(db, day)` (hook). Nesta task só chama `broadcast_lista()`. A Task 6 acrescenta a sincronização com a sessão.
 - Rotas:
-  - `GET /lista` e `GET /lista/{data}` → `app/templates/lista.html` (o arquivo é criado na Task 7; aqui basta a rota).
   - `GET /api/lista` (sem `data`, usa `current_game_day`) e `GET /api/lista/{data}` → JSON com:
     - `day` (ISO) e `weekday_label` (ex. `"qua 09/12"`);
     - `opens_at`, `closes_at`, `withdraw_until`, `game_at` (ISO);
@@ -334,7 +333,7 @@ Run: `pytest -q`. Expected: tudo passa.
   - `WS /ws/lista`.
 - Esquemas novos em `app/schemas.py`: `PlayerRef(player_id: int)` e `MemberUpdate(is_member: bool)`.
 
-- [ ] **Step 1: Escrever os testes que falham.** Use `fastapi.testclient.TestClient(app)` com `app.dependency_overrides[get_db]` apontando para um SQLite em memória (`StaticPool`) e `monkeypatch.setattr("app.services.lista.now_local", lambda: <datetime>)`. Testes:
+- [ ] **Step 1: Escrever os testes que falham.** Sem `ADMIN_SENHA` todo mundo é admin. Por isso, os testes que esperam um "não admin" fazem `monkeypatch.setenv("ADMIN_SENHA", "x")`. Use `fastapi.testclient.TestClient(app)` com `app.dependency_overrides[get_db]` apontando para um SQLite em memória (`StaticPool`) e `monkeypatch.setattr("app.services.lista.now_local", lambda: <datetime>)`. Testes:
   - `test_signup_before_10_is_refused` → 400 às 09:59 de 09/12.
   - `test_signup_and_list_order`: três inscrições às 10:01, 10:02 e 10:03 → `members` na ordem, label `garantido`.
   - `test_double_signup_is_409` (Review Focus 1).
@@ -365,7 +364,7 @@ Run: `pytest -q`. Expected: tudo passa.
 - Test: `tests/test_lista_admin.py`
 
 **Interfaces:**
-- Consumes: Tasks 1–5. A lógica de criação de sessão está em `create_session` de `app/main.py`. Extrair o corpo para `def open_session(db, name: str, player_ids: list[int] | None, game_date: date | None, opponents=None, team_affinity=False) -> GameSession` e chamá-lo das duas rotas. Mantém o comportamento de desativar as outras sessões.
+- Consumes: Tasks 1–5. A lógica de criação de sessão está em `create_session` de `app/main.py`. Extrair o corpo para um módulo novo, `app/session_ops.py` (que não importa `app.main`, para evitar import circular): `def open_session(db, name: str, player_ids: list[int] | None, game_date: date | None, opponents=None, team_affinity=False) -> GameSession` e chamá-lo das duas rotas. Mantém o comportamento de desativar as outras sessões.
 - Produces (todas com `Depends(require_admin)`):
   - `POST /api/lista/{data}/cancelar` `{cancelled: bool}`: cria ou remove a `CancelledDay`.
   - `POST /api/lista/{data}/sessao` → `{"id": session_id}`:
@@ -408,6 +407,7 @@ Run: `pytest -q`. Expected: tudo passa.
 
 **Files:**
 - Create: `app/templates/lista.html`, `app/static/lista.js`
+- Modify: `app/lista.py` (rotas `GET /lista` e `GET /lista/{data}`, que devolvem `lista.html`)
 - Test: `tests/test_lista_page.py` (só que `/lista` e `/lista/2026-12-09` respondem 200 com `id="lista-app"`)
 
 **Interfaces:**
