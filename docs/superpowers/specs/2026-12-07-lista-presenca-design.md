@@ -87,6 +87,19 @@ NÃO SÓCIOS (9)
   - As inscrições do dia cancelado ficam guardadas, mas não contam. Se a admin desfizer o cancelamento, elas voltam como estavam.
   - Suspensões que caíam nesse dia passam para o próximo dia de jogo não cancelado.
 
+### A corrida das 10h
+Os não sócios têm disputado as vagas: às vezes, nos primeiros 10 segundos depois da abertura, as vagas já foram preenchidas. Então a abertura precisa ser justa até o segundo:
+- **Quem decide a ordem é o servidor.** Vale a hora em que o pedido chega, gravada com microssegundos (empate pelo id da inscrição). O relógio do celular não conta.
+  - Um pedido que chega antes das 10:00:00 é recusado, mesmo que a página tenha sido adulterada.
+- **Um toque às 10h.** Escolher o nome e responder se é sócio pode (e deve) ser feito antes das 10h.
+  - Antes da abertura, o botão VOU HOJE já aparece, desabilitado, com contagem regressiva ("abre em 0:42").
+  - Ele se habilita sozinho às 10:00:00 pela hora do servidor: a página calcula a diferença entre o relógio do celular e o do servidor. Não é preciso recarregar a página.
+- **Sem inscrição duplicada.** Dois toques rápidos ou dois celulares com o mesmo nome no mesmo instante geram uma inscrição só, garantida pelo banco e não só pelo código.
+- **Aguentar o pico.** São umas 40 pessoas abrindo a página e se inscrevendo no mesmo minuto, numa VM de 1 GB.
+  - A página junta os avisos de atualização que chegam em sequência: no máximo uma busca a cada 0,5s.
+  - A resposta da inscrição já traz a lista atualizada.
+- **Limite aceito:** a diferença de rede entre celulares (4G versus Wi-Fi) continua existindo. O app não tenta compensar isso.
+
 ### Inscrições e cálculo
 - **Registro:** cada inscrição guarda jogador, dia, horário de entrada e horário de desistência (vazio se não desistiu). Uma pessoa tem no máximo uma inscrição ativa por dia. Se ela se inscrever de novo depois de desistir, vai para o fim da fila.
 - **Sócio ou não:** fica no jogador (`Player.is_member`, que pode ser vazio = ainda não respondeu). A lista em que a inscrição cai é a do momento da inscrição.
