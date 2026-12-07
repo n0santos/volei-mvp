@@ -4,10 +4,14 @@ const API_URL = location.pathname.replace(/^\/lista/, "/api/lista").replace(/\/$
 const FETCH_GAP_MS = 500;      // no máximo uma busca a cada 0,5s
 const RELOAD_MS = 60000;       // vira etiquetas às 17:00/17:30 sem aviso do servidor
 const FAST_TICK_WINDOW_MS = 120000;
+const REQUEST_TIMEOUT_MS = 10000;  // um pedido parado não pode travar as atualizações
+const OFFSET_SAMPLES = 5;
+const PLAYERS_RETRY_MS = 3000;
 
 let data = null;               // último JSON de /api/lista
 let dataServerMs = -Infinity;  // server_now do JSON aceito (para descartar respostas atrasadas)
 let offset = 0;                // hora do servidor − Date.now()
+let offsetSamples = [];        // últimas medidas (cada uma é um limite inferior: a resposta demorou)
 let players = null;            // /api/players
 let me = Number(localStorage.getItem(ME_KEY)) || null;
 let inFlight = false;          // inscrição/desistência em andamento
@@ -22,11 +26,20 @@ function esc(s) {
 }
 
 function normalize(s) {
-  return String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  return String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 }
 
 async function api(url, options={}) {
-  const r = await fetch(url, {headers: {"Content-Type":"application/json"}, ...options});
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+  let r;
+  try {
+    r = await fetch(url, {headers: {"Content-Type":"application/json"}, signal: ctrl.signal, ...options});
+  } catch (e) {
+    throw new Error("Sem conexão. Tente de novo.");
+  } finally {
+    clearTimeout(timer);
+  }
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const err = new Error(body.detail || "Erro, tente de novo");
@@ -51,13 +64,19 @@ const hhmm = iso => iso.slice(11, 16);
 
 // `own`: resposta da própria inscrição/desistência, sempre aceita. Uma busca que o servidor
 // atendeu entre o horário do pedido e a gravação teria server_now maior e a lista sem ela.
+// O offset só vem das buscas (GET): o server_now de um POST é a chegada do pedido, e a
+// resposta demora o tempo da gravação. Cada medida subestima a hora do servidor pelo atraso
+// da resposta, então vale a maior das últimas: o botão nunca habilita antes das 10:00.
 function accept(payload, own = false) {
   const t = serverMs(payload.server_now);
+  if (!own) {
+    offsetSamples = [...offsetSamples, t - Date.now()].slice(-OFFSET_SAMPLES);
+    offset = Math.max(...offsetSamples);
+  }
   if (t < dataServerMs && !own) return;  // resposta mais velha que a que já está na tela
-  offset = t - Date.now();
   dataServerMs = t;
   data = payload;
-  $("loadError").classList.add("hidden");
+  if (players) $("loadError").classList.add("hidden");
   render();
 }
 
@@ -76,6 +95,7 @@ async function doFetch() {
   lastFetch = Date.now();
   try {
     accept(await api(API_URL));
+    ensurePlayers();
   } catch (e) {
     if (!data) showLoadError(e.status === 422 || e.status === 404 ? "Endereço de lista inválido" : "Sem conexão. Tentando de novo…");
   } finally {
@@ -341,11 +361,30 @@ function tick() {
       delay = Math.min(delay, left + 1);  // acorda logo depois de 10:00:00.000
     }
   }
+  ensurePlayers();
+  if (!data && Date.now() - lastFetch > PLAYERS_RETRY_MS) scheduleFetch();  // a primeira busca falhou
   tickTimer = setTimeout(tick, delay);
 }
 
 async function loadPlayers() {
   players = await api("/api/players");
+}
+
+// Sem a lista de jogadores não há busca nem botão: tenta de novo até conseguir.
+let playersLoading = false, playersTriedAt = 0;
+async function ensurePlayers() {
+  if (players || playersLoading || Date.now() - playersTriedAt < PLAYERS_RETRY_MS) return;
+  playersLoading = true;
+  playersTriedAt = Date.now();
+  try {
+    await loadPlayers();
+    if (data) $("loadError").classList.add("hidden");
+    render();
+  } catch (e) {
+    showLoadError("Sem conexão. Tentando de novo…");
+  } finally {
+    playersLoading = false;
+  }
 }
 
 // ---------- eventos ----------
@@ -365,15 +404,8 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { scheduleFetch(); tick(); }
 });
 
-(async function start() {
-  connectWS();
-  scheduleFetch();
-  setInterval(scheduleFetch, RELOAD_MS);
-  try {
-    await loadPlayers();
-  } catch (e) {
-    showLoadError("Sem conexão. Recarregue a página.");
-  }
-  render();
-  tick();
-})();
+connectWS();
+scheduleFetch();
+setInterval(scheduleFetch, RELOAD_MS);
+render();
+tick();  // tick() chama ensurePlayers(), que carrega os jogadores e tenta de novo se falhar

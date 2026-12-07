@@ -1,5 +1,6 @@
 """Attendance list API for players: sign up, withdraw, member answer and live refresh."""
 import logging
+import threading
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -115,9 +116,30 @@ async def notify(day: date, session_id: int | None = None) -> None:
         log.exception("Falha ao avisar as páginas da lista (%s)", day)
 
 
-def after_list_change(db: DBSession, day: date) -> None:
-    # Runs after the write is committed, in its own transaction: if the sync fails, the write
-    # still stands and the response is still a success; the next list change syncs again.
+# The write routes are plain `def`, so FastAPI runs them in its thread pool: their blocking DB work
+# must stay off the event loop. (As `async def`, at 10:00 the pool ran out and a request blocked the
+# loop waiting for a connection that only finished requests, whose cleanup runs on the loop, could
+# return: the server froze.) In threads they run in parallel, so each one holds WRITE_LOCK from its
+# first read to its commit: check-then-act guards (one active session, one "expected" Attendance per
+# player) stay atomic, as they were on the loop. The WebSocket push happens after releasing it.
+WRITE_LOCK = threading.Lock()
+
+
+async def arrival_time() -> datetime:
+    """The request's timestamp, read on the event loop as soon as the request arrives.
+
+    Read inside the route it would wait for a free thread (and for WRITE_LOCK): in the 10:00 rush a
+    request that arrived at 09:59:59.9 could be stamped after 10:00, and the order would skew.
+    """
+    return lista_service.now_local()
+
+
+def sync_after_change(db: DBSession, day: date) -> int | None:
+    """Runs after the write is committed, under WRITE_LOCK, in its own transaction.
+
+    If the sync fails, the write still stands and the response is still a success; the next list
+    change syncs again. Returns the session to notify, if its pre-list changed.
+    """
     session_id = None
     try:
         session_id = sync_session(db, day, lista_service.now_local())
@@ -125,18 +147,15 @@ def after_list_change(db: DBSession, day: date) -> None:
         db.rollback()
         log.exception("Falha ao sincronizar a sessão com a lista (%s)", day)
     db.commit()  # gives the pooled connection back before waiting on the broadcast
-    push(day, session_id)
+    return session_id
 
 
 def push(day: date, session_id: int | None = None) -> None:
-    """Sends the WebSocket refresh from a write route.
-
-    The write routes are plain `def`, so FastAPI runs them in its thread pool: their blocking DB work
-    must stay off the event loop. As `async def`, at 10:00 the pool ran out and a request blocked the
-    loop waiting for a connection that only finished requests (whose cleanup runs on the loop) could
-    return, freezing the server.
-    """
-    from_thread.run(notify, day, session_id)
+    """Sends the WebSocket refresh from a write route (a pool thread), after the commit."""
+    try:
+        from_thread.run(notify, day, session_id)
+    except Exception:  # a saved change must never become an error response
+        log.exception("Falha ao avisar as páginas (%s)", day)
 
 
 def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> dict:
@@ -166,12 +185,12 @@ LISTA_PAGE = Path(__file__).parent / "templates" / "lista.html"
 
 @router.get("/lista", response_class=HTMLResponse)
 def lista_page():
-    return LISTA_PAGE.read_text()
+    return LISTA_PAGE.read_text(encoding="utf-8")
 
 
 @router.get("/lista/{data}", response_class=HTMLResponse)
 def lista_day_page(data: date):
-    return LISTA_PAGE.read_text()
+    return LISTA_PAGE.read_text(encoding="utf-8")
 
 
 @router.get("/api/lista")
@@ -200,98 +219,107 @@ def get_list(data: date, request: Request, db: DBSession = Depends(get_db)):
 
 
 @router.post("/api/lista/{data}/inscrever")
-def sign_up(data: date, req: PlayerRef, request: Request, db: DBSession = Depends(get_db)):
-    now = lista_service.now_local()  # first: the 10:00 race is decided by receive time
-    player = db.get(Player, req.player_id)
-    if not player or not player.active:
-        raise HTTPException(404, "Jogador não encontrado")
-    cancelled = cancelled_days(db)
-    if not is_game_day(data, cancelled):
-        raise HTTPException(400, "Sem jogo neste dia")
-    if now < at(data, OPEN_TIME):
-        raise HTTPException(400, "A lista abre às 10:00")
-    if now >= at(data, GAME_TIME):
-        raise HTTPException(400, "A lista deste jogo já foi encerrada")
-    if player.is_member is None:
-        raise HTTPException(400, "Responda se é sócio(a)")
-    if data in suspended_day_for(db, player.id, cancelled):
-        raise HTTPException(403, "Você está suspenso(a) neste jogo")
-    if active_signup(db, data, player.id):
-        raise HTTPException(409, ALREADY_IN)
-    db.add(Signup(game_date=data, player_id=player.id, member=player.is_member, created_at=now))
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, ALREADY_IN)
-    after_list_change(db, data)
+def sign_up(data: date, req: PlayerRef, request: Request,
+            now: datetime = Depends(arrival_time), db: DBSession = Depends(get_db)):
+    # `now` first: the 10:00 race is decided by receive time.
+    with WRITE_LOCK:
+        player = db.get(Player, req.player_id)
+        if not player or not player.active:
+            raise HTTPException(404, "Jogador não encontrado")
+        cancelled = cancelled_days(db)
+        if not is_game_day(data, cancelled):
+            raise HTTPException(400, "Sem jogo neste dia")
+        if now < at(data, OPEN_TIME):
+            raise HTTPException(400, "A lista abre às 10:00")
+        if now >= at(data, GAME_TIME):
+            raise HTTPException(400, "A lista deste jogo já foi encerrada")
+        if player.is_member is None:
+            raise HTTPException(400, "Responda se é sócio(a)")
+        if data in suspended_day_for(db, player.id, cancelled):
+            raise HTTPException(403, "Você está suspenso(a) neste jogo")
+        if active_signup(db, data, player.id):
+            raise HTTPException(409, ALREADY_IN)
+        db.add(Signup(game_date=data, player_id=player.id, member=player.is_member, created_at=now))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, ALREADY_IN)
+        session_id = sync_after_change(db, data)
+    push(data, session_id)
     return list_payload(db, data, now, request)
 
 
 @router.post("/api/lista/{data}/desistir")
-def withdraw(data: date, req: PlayerRef, request: Request, db: DBSession = Depends(get_db)):
-    signup = active_signup(db, data, req.player_id)
-    if not signup:
-        raise HTTPException(404, "Você não está na lista")
-    now = lista_service.now_local()
-    if now >= at(data, WITHDRAW_DEADLINE) and not is_admin(request):
-        if req.player_id in day_state(db, data, now).confirmed_ids:
-            raise HTTPException(403, "Não dá mais para desistir pelo app. Fale com a admin.")
-    signup.withdrawn_at = now
-    db.commit()
-    after_list_change(db, data)
+def withdraw(data: date, req: PlayerRef, request: Request,
+             now: datetime = Depends(arrival_time), db: DBSession = Depends(get_db)):
+    with WRITE_LOCK:
+        signup = active_signup(db, data, req.player_id)
+        if not signup:
+            raise HTTPException(404, "Você não está na lista")
+        if now >= at(data, WITHDRAW_DEADLINE) and not is_admin(request):
+            if req.player_id in day_state(db, data, now).confirmed_ids:
+                raise HTTPException(403, "Não dá mais para desistir pelo app. Fale com a admin.")
+        signup.withdrawn_at = now
+        db.commit()
+        session_id = sync_after_change(db, data)
+    push(data, session_id)
     return list_payload(db, data, now, request)
 
 
 @router.post("/api/lista/{data}/remover", dependencies=[Depends(require_admin)])
-def remove(data: date, req: PlayerRef, request: Request, db: DBSession = Depends(get_db)):
+def remove(data: date, req: PlayerRef, request: Request,
+           now: datetime = Depends(arrival_time), db: DBSession = Depends(get_db)):
     """The admin takes someone off the list at any time; promotion follows as for a withdrawal."""
-    signup = active_signup(db, data, req.player_id)
-    if not signup:
-        raise HTTPException(404, "Essa pessoa não está na lista")
-    now = lista_service.now_local()
-    signup.withdrawn_at = now
-    db.commit()
-    after_list_change(db, data)
+    with WRITE_LOCK:
+        signup = active_signup(db, data, req.player_id)
+        if not signup:
+            raise HTTPException(404, "Essa pessoa não está na lista")
+        signup.withdrawn_at = now
+        db.commit()
+        session_id = sync_after_change(db, data)
+    push(data, session_id)
     return list_payload(db, data, now, request)
 
 
 @router.post("/api/lista/{data}/cancelar", dependencies=[Depends(require_admin)])
 def set_cancelled(data: date, req: CancelUpdate, db: DBSession = Depends(get_db)):
-    existing = db.get(CancelledDay, data)
-    if req.cancelled and not existing:
-        db.add(CancelledDay(game_date=data))
-    elif not req.cancelled and existing:
-        db.delete(existing)
-    try:
-        db.commit()
-    except IntegrityError:  # two taps at once: the other request already cancelled it
-        db.rollback()
+    with WRITE_LOCK:
+        existing = db.get(CancelledDay, data)
+        if req.cancelled and not existing:
+            db.add(CancelledDay(game_date=data))
+        elif not req.cancelled and existing:
+            db.delete(existing)
+        try:
+            db.commit()
+        except IntegrityError:  # two taps at once: the other request already cancelled it
+            db.rollback()
     # Suspensions are computed from the cancelled days, so other days' lists may have changed too.
     push(data)
     return {"day": data.isoformat(), "cancelled": req.cancelled}
 
 
 @router.post("/api/lista/{data}/sessao", dependencies=[Depends(require_admin)])
-def start_session(data: date, db: DBSession = Depends(get_db)):
-    now = lista_service.now_local()
-    cancelled = cancelled_days(db)
-    if not is_game_day(data, cancelled):
-        raise HTTPException(400, "Sem jogo neste dia")
-    if data != now.date():
-        # A past day's page must not replace tonight's session (and its check-ins).
-        raise HTTPException(400, "Só dá para começar a sessão de hoje")
-    if now < at(data, CLOSE_TIME):
-        raise HTTPException(400, "A sessão só pode começar depois que a lista fecha, às 17:00")
-    existing = latest_session(db, data)
-    if existing is not None and existing.active:
-        # Double tap or a second phone: keep the live session; a new empty one would lose the
-        # check-ins and turn everyone into a "Faltaram?" candidate.
-        return {"id": existing.id}
-    state = _day_state(db, data, now, suspended_ids(db, data, cancelled))
-    s = open_session(db, f"Vôlei {data:%d/%m}", sorted(state.confirmed_ids), game_date=data)
-    push(data, s.id)
-    return {"id": s.id}
+def start_session(data: date, now: datetime = Depends(arrival_time), db: DBSession = Depends(get_db)):
+    with WRITE_LOCK:
+        cancelled = cancelled_days(db)
+        if not is_game_day(data, cancelled):
+            raise HTTPException(400, "Sem jogo neste dia")
+        if data != now.date():
+            # A past day's page must not replace tonight's session (and its check-ins).
+            raise HTTPException(400, "Só dá para começar a sessão de hoje")
+        if now < at(data, CLOSE_TIME):
+            raise HTTPException(400, "A sessão só pode começar depois que a lista fecha, às 17:00")
+        existing = latest_session(db, data)
+        if existing is not None and existing.active:
+            # Double tap or a second phone: keep the live session; a new empty one would lose the
+            # check-ins and turn everyone into a "Faltaram?" candidate.
+            return {"id": existing.id}
+        state = _day_state(db, data, now, suspended_ids(db, data, cancelled))
+        s = open_session(db, f"Vôlei {data:%d/%m}", sorted(state.confirmed_ids), game_date=data)
+        session_id = s.id
+    push(data, session_id)
+    return {"id": session_id}
 
 
 def absences_payload(db: DBSession, day: date, now: datetime) -> list[dict]:
@@ -314,42 +342,45 @@ def get_absences(data: date, db: DBSession = Depends(get_db)):
 
 
 @router.post("/api/lista/{data}/faltas", dependencies=[Depends(require_admin)])
-def set_absence(data: date, req: AbsenceUpdate, db: DBSession = Depends(get_db)):
-    if not db.get(Player, req.player_id):
-        raise HTTPException(404, "Jogador não encontrado")
-    now = lista_service.now_local()
-    if not is_game_day(data, cancelled_days(db)) or data > now.date():
-        raise HTTPException(400, "Só dá para marcar falta num dia de jogo que já aconteceu")
-    absence = db.scalars(select(Absence).where(
-        Absence.player_id == req.player_id, Absence.game_date == data,
-    )).first()
-    if req.faltou and not absence:
-        absence = Absence(player_id=req.player_id, game_date=data, confirmed_at=now)
-        db.add(absence)
-    elif not req.faltou and absence:
-        db.delete(absence)
-    elif absence is None:  # un-confirming an absence that was never confirmed
-        return absences_payload(db, data, now)
-    affected = suspension_day(data, absence.confirmed_at, cancelled_days(db))
-    try:
-        db.commit()
-    except IntegrityError:  # two taps at once: the other request already confirmed it
-        db.rollback()
-    # The suspension day's list gains or loses this player's signup.
-    after_list_change(db, affected)
+def set_absence(data: date, req: AbsenceUpdate,
+                now: datetime = Depends(arrival_time), db: DBSession = Depends(get_db)):
+    with WRITE_LOCK:
+        if not db.get(Player, req.player_id):
+            raise HTTPException(404, "Jogador não encontrado")
+        if not is_game_day(data, cancelled_days(db)) or data > now.date():
+            raise HTTPException(400, "Só dá para marcar falta num dia de jogo que já aconteceu")
+        absence = db.scalars(select(Absence).where(
+            Absence.player_id == req.player_id, Absence.game_date == data,
+        )).first()
+        if req.faltou and not absence:
+            absence = Absence(player_id=req.player_id, game_date=data, confirmed_at=now)
+            db.add(absence)
+        elif not req.faltou and absence:
+            db.delete(absence)
+        elif absence is None:  # un-confirming an absence that was never confirmed
+            return absences_payload(db, data, now)
+        affected = suspension_day(data, absence.confirmed_at, cancelled_days(db))
+        try:
+            db.commit()
+        except IntegrityError:  # two taps at once: the other request already confirmed it
+            db.rollback()
+        # The suspension day's list gains or loses this player's signup.
+        session_id = sync_after_change(db, affected)
+    push(affected, session_id)
     return absences_payload(db, data, now)
 
 
 @router.post("/api/players/{player_id}/socio")
 def set_member(player_id: int, req: MemberUpdate, request: Request, db: DBSession = Depends(get_db)):
-    player = db.get(Player, player_id)
-    if not player:
-        raise HTTPException(404, "Jogador não encontrado")
-    if player.is_member is not None:
-        require_admin(request)
-    player.is_member = req.is_member
-    db.commit()
-    return {"id": player.id, "is_member": player.is_member}
+    with WRITE_LOCK:
+        player = db.get(Player, player_id)
+        if not player:
+            raise HTTPException(404, "Jogador não encontrado")
+        if player.is_member is not None:
+            require_admin(request)
+        player.is_member = req.is_member
+        db.commit()
+        return {"id": player.id, "is_member": player.is_member}
 
 
 @router.websocket("/ws/lista")

@@ -350,18 +350,17 @@ def test_signup_is_200_even_if_broadcast_fails(client, db, clock, monkeypatch):
     assert withdraw(client, WED, pid).status_code == 200
 
 
-def test_signup_burst_does_not_freeze_on_a_small_pool(tmp_path, monkeypatch):
-    """The 10:00 race: more simultaneous signups than pooled connections must all get an answer.
 
-    Write routes used to be `async def` doing blocking DB work on the event loop: once the pool ran
-    out, the next request blocked the loop waiting for a connection that only finished requests
-    (whose cleanup needs the loop) could return, and the server froze.
+def concurrent_posts(tmp_path, monkeypatch, now, seed, requests, pool_size=2):
+    """Fires `requests` ((url, json) pairs) at once at the app on a real file DB with a small pool.
+
+    `seed(session)` fills the DB first; returns the responses and the sessionmaker to inspect the DB.
     """
     import httpx
 
     engine = create_engine(
         f"sqlite:///{tmp_path / 'burst.db'}", connect_args={"check_same_thread": False},
-        pool_size=2, max_overflow=0, pool_timeout=2,
+        pool_size=pool_size, max_overflow=0, pool_timeout=2,
     )
     Base.metadata.create_all(engine)
     Local = sessionmaker(bind=engine)
@@ -374,24 +373,62 @@ def test_signup_burst_does_not_freeze_on_a_small_pool(tmp_path, monkeypatch):
             s.close()
 
     with Local() as s:
-        s.add_all([Player(name=f"Avulso {i}", is_member=False) for i in range(8)])
-        s.commit()
-        ids = [p.id for p in s.scalars(select(Player))]
+        seed(s)
     monkeypatch.delenv("ADMIN_SENHA", raising=False)
-    monkeypatch.setattr("app.services.lista.now_local", lambda: datetime(2026, 12, 9, 10, 0, 1))
+    monkeypatch.setattr("app.services.lista.now_local", lambda: now)
+    previous = dict(app.dependency_overrides)
     app.dependency_overrides[get_db] = override
 
     async def burst():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
-            return await asyncio.wait_for(asyncio.gather(*[
-                c.post(f"/api/lista/{WED.isoformat()}/inscrever", json={"player_id": pid}) for pid in ids * 2
-            ]), timeout=20)
+            return await asyncio.wait_for(asyncio.gather(*[c.post(u, json=j) for u, j in requests]), timeout=20)
 
     try:
-        responses = asyncio.run(burst())
+        return asyncio.run(burst()), Local
     finally:
         app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
         engine.dispose()
-    codes = sorted(r.status_code for r in responses)
-    assert codes == [200] * 8 + [409] * 8
+
+
+def test_signup_burst_does_not_freeze_on_a_small_pool(tmp_path, monkeypatch):
+    """The 10:00 race: more simultaneous signups than pooled connections must all get an answer.
+
+    Write routes used to be `async def` doing blocking DB work on the event loop: once the pool ran
+    out, the next request blocked the loop waiting for a connection that only finished requests
+    (whose cleanup needs the loop) could return, and the server froze.
+    """
+    def seed(s):
+        s.add_all([Player(name=f"Avulso {i}", is_member=False) for i in range(8)])
+        s.commit()
+
+    url = f"/api/lista/{WED.isoformat()}/inscrever"
+    responses, Local = concurrent_posts(
+        tmp_path, monkeypatch, datetime(2026, 12, 9, 10, 0, 1), seed,
+        [(url, {"player_id": pid}) for pid in range(1, 9)] * 2,
+    )
+    assert sorted(r.status_code for r in responses) == [200] * 8 + [409] * 8
+    with Local() as s:
+        assert len(s.scalars(select(Signup)).all()) == 8
+
+
+# Session.created_at still uses datetime.utcnow() (pre-existing, see baseline warnings).
+@pytest.mark.filterwarnings("ignore:datetime.datetime.utcnow:DeprecationWarning")
+def test_simultaneous_start_session_creates_one_active_session(tmp_path, monkeypatch):
+    """Two admin taps at once on "Começar a sessão": the write routes run in parallel threads, so
+    the "already an active session?" check must not let both through."""
+    from app.models import Session as GameSession
+
+    def seed(s):
+        s.add(Player(name="Ana", is_member=True))
+        s.commit()
+
+    url = f"/api/lista/{WED.isoformat()}/sessao"
+    responses, Local = concurrent_posts(
+        tmp_path, monkeypatch, datetime(2026, 12, 9, 17, 5), seed, [(url, None)] * 6, pool_size=6,
+    )
+    assert [r.status_code for r in responses] == [200] * 6
+    assert len({r.json()["id"] for r in responses}) == 1
+    with Local() as s:
+        assert len(s.scalars(select(GameSession)).all()) == 1
