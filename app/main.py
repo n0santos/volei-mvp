@@ -23,6 +23,8 @@ from .tournament_matches import router as tournament_matches_router
 from .arbitro import router as arbitro_router, referee_guard
 from .admin import router as admin_router
 from .tournament_awards import router as tournament_awards_router
+from .realtime import connections, broadcast
+from .lista import router as lista_router
 
 TEAM_SIZE = 6  # players per side
 
@@ -36,6 +38,7 @@ app.include_router(tournament_matches_router)
 app.include_router(arbitro_router)
 app.include_router(admin_router)
 app.include_router(tournament_awards_router)
+app.include_router(lista_router)  # before /ws/{session_id}, which would also match /ws/lista
 app.middleware("http")(referee_guard)
 
 
@@ -55,19 +58,6 @@ async def no_cache_static(request: Request, call_next):
 @app.get("/__health")
 def health():
     return {"status": "ok"}
-
-connections: dict[int, set[WebSocket]] = {}
-
-
-async def broadcast(session_id: int):
-    dead = []
-    for ws in connections.get(session_id, set()):
-        try:
-            await ws.send_json({"type": "refresh"})
-        except Exception:
-            dead.append(ws)
-    for ws in dead:
-        connections.get(session_id, set()).discard(ws)
 
 
 def get_session(db, session_id):

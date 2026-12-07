@@ -114,3 +114,11 @@ class AdjustmentCreate(BaseModel):
     team_id: int
     points: int
     reason: str
+
+
+class PlayerRef(BaseModel):
+    player_id: int
+
+
+class MemberUpdate(BaseModel):
+    is_member: bool
