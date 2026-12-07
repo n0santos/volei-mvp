@@ -216,7 +216,10 @@ def test_absences_use_latest_session_of_the_day(client, db, clock):
     sign_up_all(client, clock, MON, ids)
     first = start_session(client, clock, MON)
     mark(client, first, ids[0], "arrived")
-    second = start_session(client, clock, MON, at=datetime(2026, 12, 7, 18, 0))
+    # A second session that same day, opened through the normal dialog, replaces the first one.
+    clock(datetime(2026, 12, 7, 18, 0))
+    second = client.post("/api/sessions", json={"name": "Outra", "player_ids": ids}).json()["id"]
+    assert second != first
     mark(client, second, ids[1], "arrived")
 
     clock(datetime(2026, 12, 7, 21, 0))
@@ -369,3 +372,49 @@ def test_session_pages_get_refresh_when_sync_changes_prelist(client, db, clock):
         assert expected_ids(db, sid) == {ids[1], late}
     finally:
         realtime.connections.pop(sid, None)
+
+
+def test_start_session_twice_returns_the_same_session(client, db, clock):
+    ids = [add_player(db, n) for n in ("Ana", "Bia")]
+    sign_up_all(client, clock, MON, ids)
+    sid = start_session(client, clock, MON)
+    mark(client, sid, ids[0], "arrived")
+
+    again = start_session(client, clock, MON, at=datetime(2026, 12, 7, 18, 40))
+    assert again == sid
+    db.expire_all()
+    assert db.query(GameSession).count() == 1
+    assert db.get(GameSession, sid).active is True
+    arrived = db.scalars(select(Attendance).where(Attendance.player_id == ids[0])).one()
+    assert arrived.status == "arrived" and arrived.arrived_at is not None
+
+    clock(datetime(2026, 12, 7, 21, 0))
+    assert [f["player_id"] for f in client.get(url(MON, "faltas")).json()] == [ids[1]]
+
+
+def test_start_session_only_for_today(client, db, clock):
+    ana = add_player(db, "Ana")
+    sign_up_all(client, clock, MON, [ana])
+    tonight = start_session(client, clock, WED)
+
+    clock(datetime(2026, 12, 9, 17, 10))
+    r = client.post(url(MON, "sessao"))  # /lista/<segunda passada> aberta na quarta
+    assert r.status_code == 400
+    assert client.post(url(FRI, "sessao")).status_code == 400
+    db.expire_all()
+    assert db.query(GameSession).count() == 1
+    assert db.get(GameSession, tonight).active is True
+
+
+def test_absence_only_for_past_or_today_game_days(client, db, clock):
+    ana = add_player(db, "Ana")
+    db.add(CancelledDay(game_date=date(2026, 12, 4)))
+    db.commit()
+    clock(datetime(2026, 12, 9, 21, 0))
+    assert set_absence(client, FRI, ana).status_code == 400  # depois de hoje
+    assert set_absence(client, date(2026, 12, 8), ana).status_code == 400  # terça: sem jogo
+    assert set_absence(client, date(2026, 12, 4), ana).status_code == 400  # sexta cancelada
+    db.expire_all()
+    assert db.query(Absence).count() == 0
+    assert set_absence(client, WED, ana).status_code == 200  # hoje
+    assert set_absence(client, MON, ana).status_code == 200

@@ -250,8 +250,16 @@ async def start_session(data: date, db: DBSession = Depends(get_db)):
     cancelled = cancelled_days(db)
     if not is_game_day(data, cancelled):
         raise HTTPException(400, "Sem jogo neste dia")
+    if data != now.date():
+        # A past day's page must not replace tonight's session (and its check-ins).
+        raise HTTPException(400, "Só dá para começar a sessão de hoje")
     if now < at(data, CLOSE_TIME):
         raise HTTPException(400, "A sessão só pode começar depois que a lista fecha, às 17:00")
+    existing = latest_session(db, data)
+    if existing is not None and existing.active:
+        # Double tap or a second phone: keep the live session; a new empty one would lose the
+        # check-ins and turn everyone into a "Faltaram?" candidate.
+        return {"id": existing.id}
     state = _day_state(db, data, now, suspended_ids(db, data, cancelled))
     s = open_session(db, f"Vôlei {data:%d/%m}", sorted(state.confirmed_ids), game_date=data)
     await notify(data, s.id)
@@ -282,6 +290,8 @@ async def set_absence(data: date, req: AbsenceUpdate, db: DBSession = Depends(ge
     if not db.get(Player, req.player_id):
         raise HTTPException(404, "Jogador não encontrado")
     now = lista_service.now_local()
+    if not is_game_day(data, cancelled_days(db)) or data > now.date():
+        raise HTTPException(400, "Só dá para marcar falta num dia de jogo que já aconteceu")
     absence = db.scalars(select(Absence).where(
         Absence.player_id == req.player_id, Absence.game_date == data,
     )).first()
