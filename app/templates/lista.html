@@ -5,69 +5,79 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lista do vôlei</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><text y=%2214%22 font-size=%2214%22>%F0%9F%8F%90</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
   <style>
-    :root { --go: #1a8f3c; --no: #b3261e; --ink: #111; --muted: #444; --line: #ddd; }
-    * { box-sizing: border-box; }
+    /* Mesma identidade do resto do app (style.css), com letra e botões maiores:
+       muita gente do grupo usa só esta página, e há pessoas mais velhas. */
     html { -webkit-text-size-adjust: 100%; }
-    body { margin: 0; background: #f2f2f2; color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 18px; line-height: 1.35; }
-    #lista-app { max-width: 480px; margin: 0 auto; padding: 16px 14px 40px; background: #fff; min-height: 100vh; }
-    h1 { font-size: 24px; margin: 0 0 8px; }
-    .hidden { display: none !important; }
-    .clock { background: #f0f0f0; border-radius: 10px; padding: 10px; text-align: center; margin-bottom: 12px; }
-    .hello { margin: 4px 0 8px; }
-    .linklike { background: none; border: 0; padding: 4px 2px; margin-left: 6px; font: inherit; color: #1f4fbf; text-decoration: underline; cursor: pointer; }
-    .big { display: block; width: 100%; min-height: 64px; padding: 14px; border: 0; border-radius: 14px; font: inherit; font-size: 24px; font-weight: 800; color: #fff; margin: 8px 0; cursor: pointer; }
-    .big:disabled { cursor: default; }
-    .go { background: var(--go); }
-    .no { background: var(--no); }
-    .neutral { background: #2457c5; }
-    .go:disabled, .no:disabled, .neutral:disabled { background: #8a8a8a; color: #fff; }
-    .big .countdown { display: block; font-size: 18px; font-weight: 600; margin-top: 2px; }
-    .notice { border: 2px solid #333; border-radius: 14px; padding: 16px 12px; margin: 8px 0; text-align: center; font-size: 20px; font-weight: 700; }
-    .status { text-align: center; color: var(--muted); margin: 4px 0; }
-    .error { color: var(--no); font-size: 20px; font-weight: 700; text-align: center; margin: 8px 0; }
-    .search { width: 100%; padding: 14px; font: inherit; font-size: 20px; border: 2px solid #666; border-radius: 12px; margin: 6px 0; }
-    .question { font-size: 22px; font-weight: 700; margin: 12px 0 4px; text-align: center; }
-    .result { display: block; width: 100%; min-height: 56px; text-align: left; padding: 12px; font: inherit; font-size: 20px; background: #fff; color: var(--ink); border: 0; border-bottom: 1px solid var(--line); cursor: pointer; }
-    .result:active { background: #e6efff; }
-    .blk { margin-top: 20px; font-weight: 800; border-top: 3px solid #333; padding-top: 8px; }
-    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 6px; border-bottom: 1px solid #eee; }
-    .row .who { overflow-wrap: anywhere; }
-    .row.me { background: #e6efff; border-radius: 8px; font-weight: 800; }
-    .tag { flex: none; font-size: 15px; font-weight: 600; padding: 3px 9px; border-radius: 9px; background: #e8e8e8; color: #333; }
-    .tag.ok { background: #d6f5dd; color: #145c2a; }
-    .tag.wait { background: #fff1c2; color: #6b5200; }
-    .empty { color: var(--muted); padding: 8px 6px; }
-    .rm { flex: none; min-width: 44px; min-height: 44px; margin-left: 2px; border: 0; border-radius: 8px; background: none; color: var(--no); font: inherit; font-size: 20px; font-weight: 800; cursor: pointer; }
-    .rm:active { background: #fbe4e2; }
-    #admin { margin-top: 24px; border-top: 3px solid #333; padding-top: 8px; }
-    .adm { display: block; width: 100%; min-height: 56px; margin: 8px 0; padding: 12px; border: 2px solid #333; border-radius: 12px; background: #fff; color: var(--ink); font: inherit; font-size: 20px; font-weight: 700; cursor: pointer; }
-    .adm:disabled { color: #888; border-color: #aaa; cursor: default; }
-    .adm-head { margin: 16px 0 4px; font-weight: 800; }
-    .adm-help { color: var(--muted); font-size: 16px; margin-bottom: 4px; }
-    .falta { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px; border-bottom: 1px solid #eee; cursor: pointer; }
+    .lista { max-width: 560px; font-size: 18px; line-height: 1.35; }
+    .lista-header .inner { max-width: 560px; }
+    #title::before { content: "🏐 "; }
+    #banner { margin-top: 6px; font-size: 16px; color: rgba(255,255,255,.85); }
+    #banner b { color: white; }
+    .linklike { background: none; border: 0; padding: 4px 2px; margin-left: 6px; font: inherit; color: var(--court); text-decoration: underline; cursor: pointer; }
+    .linklike:hover { background: none; color: var(--court-dark); }
+    .hello { margin: 0 0 8px; font-size: 19px; }
+    .big { display: block; width: 100%; min-height: 64px; padding: 14px; border: 0; border-radius: 10px; font-family: var(--font-display); font-size: 23px; font-weight: 700; letter-spacing: -0.01em; color: white; margin: 8px 0; cursor: pointer; }
+    .big:disabled { cursor: default; opacity: 1; }
+    .go { background: var(--court); }
+    .go:hover { background: var(--court-dark); }
+    .no { background: var(--danger); }
+    .no:hover { background: #991b1b; }
+    .neutral { background: white; color: var(--court-dark); border: 2px solid var(--court); }
+    .neutral:hover { background: var(--sand); }
+    .go:disabled, .no:disabled { background: #9db3bd; }
+    .big .countdown { display: block; font-family: var(--font-body); font-size: 17px; font-weight: 600; margin-top: 2px; }
+    .notice { background: var(--sand); border: 1px dashed var(--border); border-radius: 10px; padding: 16px 12px; margin: 8px 0; text-align: center; font-size: 19px; font-weight: 600; }
+    .status { text-align: center; color: #5b6b7a; margin: 4px 0 0; }
+    .error { color: var(--danger); font-size: 18px; font-weight: 600; text-align: center; margin: 8px 0; }
+    .search { width: 100%; padding: 14px; font-size: 19px; border-radius: 10px; margin: 6px 0; }
+    .question { font-family: var(--font-display); font-size: 21px; font-weight: 700; margin: 12px 0 4px; text-align: center; }
+    .result { display: block; width: 100%; min-height: 56px; text-align: left; padding: 12px; font-size: 19px; margin: 6px 0; border-left: 3px solid var(--court); }
+    .lista h2 { font-size: 19px; margin: 0 0 10px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 10px; margin: 6px 0; border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 8px; }
+    .row .who { overflow-wrap: anywhere; font-weight: 500; }
+    .row.me { border-left-color: var(--ball); background: #fdf3ea; font-weight: 700; }
+    .row.me .who { font-weight: 700; }
+    .tag { flex: none; font-size: 14px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--sand); color: var(--ink); }
+    .tag.ok { background: var(--court); color: white; }
+    .tag.wait { background: var(--ball); color: white; }
+    .empty { color: #5b6b7a; padding: 6px 2px; }
+    .rm { flex: none; min-width: 44px; min-height: 44px; margin-left: 2px; border: 0; border-radius: 8px; background: none; color: var(--danger); font-size: 20px; font-weight: 700; padding: 0; }
+    .rm:hover { background: #fbe4e2; }
+    .adm { display: block; width: 100%; min-height: 56px; margin: 8px 0; padding: 12px; font-size: 19px; font-weight: 600; }
+    .adm-head { font-family: var(--font-display); font-weight: 700; font-size: 19px; margin: 16px 0 4px; }
+    .adm-help { color: #5b6b7a; font-size: 15px; margin-bottom: 4px; }
+    .falta { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px; border-bottom: 1px solid var(--sand); cursor: pointer; }
     .falta input { width: 28px; height: 28px; flex: none; }
-    .dia { display: block; padding: 14px 6px; border-bottom: 1px solid #eee; color: #1f4fbf; }
-    #footer { margin-top: 28px; text-align: center; font-size: 16px; }
-    #footer .linklike { font-size: 16px; color: var(--muted); }
+    .dia { display: block; padding: 14px 6px; border-bottom: 1px solid var(--sand); color: var(--court); }
+    #footer { margin: 20px 0 8px; text-align: center; font-size: 15px; }
+    #footer .linklike { font-size: 15px; color: #5b6b7a; }
     #loginForm { display: flex; gap: 8px; margin-top: 8px; }
-    #loginForm input { flex: 1; min-width: 0; padding: 12px; font: inherit; font-size: 18px; border: 2px solid #666; border-radius: 10px; }
-    #loginForm button { padding: 12px 16px; font: inherit; font-weight: 700; border: 0; border-radius: 10px; background: #2457c5; color: #fff; cursor: pointer; }
+    #loginForm input { flex: 1; }
   </style>
 </head>
 <body>
-<main id="lista-app">
-  <h1 id="title">Vôlei</h1>
-  <div id="banner" class="clock hidden"></div>
-
-  <section id="pick" class="hidden">
-    <label for="search">Digite seu nome</label>
+<header class="site-header lista-header">
+  <div class="inner">
+    <div>
+      <h1 id="title">Vôlei</h1>
+      <div id="banner" class="hidden"></div>
+    </div>
+  </div>
+</header>
+<main id="lista-app" class="app lista">
+  <section id="pick" class="panel hidden">
+    <label for="search"><b>Digite seu nome</b></label>
     <input id="search" class="search" type="search" placeholder="🔎 Digite seu nome" autocomplete="off" autocorrect="off" spellcheck="false">
     <div id="results"></div>
     <div id="pickError" class="error hidden" role="alert"></div>
   </section>
 
-  <section id="me" class="hidden">
+  <section id="me" class="panel hidden">
     <div class="hello">Olá, <b id="myName"></b> 👋 <button id="notMe" class="linklike" type="button">não sou eu</button></div>
     <div id="action"></div>
     <div id="error" class="error hidden" role="alert"></div>
@@ -77,13 +87,18 @@
   <div id="loadError" class="error hidden" role="alert"></div>
 
   <div id="lists">
-    <div id="membersHead" class="blk"></div>
-    <div id="members"></div>
-    <div id="othersHead" class="blk"></div>
-    <div id="others"></div>
+    <section class="panel">
+      <h2 id="membersHead"></h2>
+      <div id="members"></div>
+    </section>
+    <section class="panel">
+      <h2 id="othersHead"></h2>
+      <div id="others"></div>
+    </section>
   </div>
 
-  <section id="admin" class="hidden">
+  <section id="admin" class="panel inner hidden">
+    <h2>Admin</h2>
     <div id="adminControls"></div>
     <div id="adminError" class="error hidden" role="alert"></div>
     <div id="faltasBox"></div>
@@ -95,7 +110,7 @@
     <button id="logoutLink" class="linklike hidden" type="button">Sair (admin)</button>
     <form id="loginForm" class="hidden">
       <input id="senha" type="password" placeholder="Senha de admin" autocomplete="current-password" aria-label="Senha de admin" required>
-      <button type="submit">Entrar</button>
+      <button type="submit" class="primary">Entrar</button>
     </form>
     <div id="loginError" class="error hidden" role="alert"></div>
   </footer>

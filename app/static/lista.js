@@ -324,8 +324,8 @@ function rows(entries) {
 }
 
 function renderLists() {
-  $("membersHead").textContent = `SÓCIOS (${data.members.length}/16)`;
-  $("othersHead").textContent = `NÃO SÓCIOS (${data.others.length})`;
+  $("membersHead").textContent = `Sócios (${data.members.length}/16)`;
+  $("othersHead").textContent = `Não sócios (${data.others.length})`;
   $("members").innerHTML = rows(data.members);
   $("others").innerHTML = rows(data.others);
 }
