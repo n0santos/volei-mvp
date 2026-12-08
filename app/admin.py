@@ -33,6 +33,22 @@ def is_admin(request: Request) -> bool:
     return hmac.compare_digest(request.cookies.get(COOKIE, ""), _token(password))
 
 
+def player_out(p, request: Request) -> dict:
+    """A player as the API shows it. The skill score only goes to the admin: anyone else
+    (the night screens are open to the whole group) gets no score at all."""
+    out = {"id": p.id, "name": p.name, "gender": p.gender, "active": p.active, "is_member": p.is_member}
+    if is_admin(request):
+        out["score"] = p.score
+    return out
+
+
+def without_scores(items: list[dict], request: Request) -> list[dict]:
+    """Drops "score" from each dict unless the request is the admin's."""
+    if is_admin(request):
+        return items
+    return [{k: v for k, v in d.items() if k != "score"} for d in items]
+
+
 def require_admin(request: Request) -> None:
     if not is_admin(request):
         raise HTTPException(401, "Só a admin pode fazer isso. Toque em “Entrar como admin”.")

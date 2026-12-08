@@ -301,16 +301,18 @@ function renderMatch() {
   $("matchPanel").classList.remove("hidden");
   $("matchTitle").textContent = `Partida ${m.number}`;
   const a = m.teams.A, b = m.teams.B;
-  const sa = a.reduce((x,p)=>x+p.score,0);
-  const sb = b.reduce((x,p)=>x+p.score,0);
+  // Scores only reach the admin (the server leaves them out for everyone else): no totals then.
+  const showScores = [...a, ...b].every(p => typeof p.score === "number");
+  const sa = a.reduce((x,p)=>x+(p.score||0),0);
+  const sb = b.reduce((x,p)=>x+(p.score||0),0);
   // Against a team (m.opponent): only our side is drafted, the opponent is a fixed team.
-  $("balance").innerHTML = (m.opponent
+  $("balance").innerHTML = (!showScores ? "" : m.opponent
       ? (m.balance
           ? `Média: time sorteado ${m.balance.ours_avg.toFixed(1)} · ${esc(m.opponent)} ${m.balance.opponent_avg.toFixed(1)}`
             + ` <span class="muted">(notas dos homens +10, como no equilíbrio dos times)</span>`
           : `Time sorteado: ${sa.toFixed(0)} pontos`)
       : `Time A: ${sa.toFixed(0)} · Time B: ${sb.toFixed(0)} · diferença: ${Math.abs(sa-sb).toFixed(0)}`)
-    + `<br><span class="muted">${esc(drawSummary(m))}</span>`;
+    + `${showScores ? "<br>" : ""}<span class="muted">${esc(drawSummary(m))}</span>`;
 
   const memberRow = (p, canRelease = false) => {
     const why = pickReason(p.id);
@@ -345,12 +347,12 @@ function renderMatch() {
 
   $("teams").innerHTML = (m.opponent ? ["A"] : ["A","B"]).map(team => {
     const arr = m.teams[team];
-    const total = arr.reduce((x,p)=>x+p.score,0);
+    const total = arr.reduce((x,p)=>x+(p.score||0),0);
     return `
       <div class="team">
         <h3>${m.opponent ? "Time sorteado" : `Time ${team}`}</h3>
         ${arr.map(p => memberRow(p)).join("")}
-        <div class="total">Total: ${total.toFixed(0)}</div>
+        ${showScores ? `<div class="total">Total: ${total.toFixed(0)}</div>` : ""}
       </div>`;
   }).join("") + opponentCard;
 

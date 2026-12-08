@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 
+from .admin import is_admin
 from .database import get_db
 from .models import Tournament, Team, TeamPlayer, Player
 from .schemas import TournamentCreate, TeamCreate, TeamUpdate, TeamPlayerAdd, TeamPlayerUpdate
@@ -101,7 +102,8 @@ def update_team(team_id: int, data: TeamUpdate, db: DBSession = Depends(get_db))
 
 
 @router.get("/api/tournaments/{tournament_id}")
-def tournament_state(tournament_id: int, db: DBSession = Depends(get_db)):
+def tournament_state(tournament_id: int, db: DBSession = Depends(get_db), request: Request = None):
+    show_scores = request is None or is_admin(request)  # None: called in-process, not over HTTP
     t = get_tournament(db, tournament_id)
     teams = db.execute(select(Team).where(Team.tournament_id == tournament_id)).scalars().all()
 
@@ -120,7 +122,7 @@ def tournament_state(tournament_id: int, db: DBSession = Depends(get_db)):
                 {
                     "id": p.id,
                     "name": p.name,
-                    "score": p.score,
+                    **({"score": p.score} if show_scores else {}),
                     "gender": p.gender,
                     "role": tp.role,
                     "is_captain": tp.is_captain,

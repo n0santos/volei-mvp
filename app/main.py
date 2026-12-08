@@ -21,7 +21,7 @@ from .services.export import history_rows, history_csv
 from .tournament import router as tournament_router
 from .tournament_matches import router as tournament_matches_router
 from .arbitro import router as arbitro_router, referee_guard
-from .admin import router as admin_router
+from .admin import router as admin_router, is_admin, player_out, without_scores, require_admin
 from .tournament_awards import router as tournament_awards_router
 from .realtime import connections, broadcast
 from .lista import router as lista_router, cancelled_days, ensure_today_session, push
@@ -106,12 +106,13 @@ def partida_page(match_id: int, db: DBSession = Depends(get_db)):
 
 
 @app.get("/api/players")
-def players(db: DBSession = Depends(get_db)):
-    return db.execute(select(Player).where(Player.active == True).order_by(Player.name)).scalars().all()
+def players(request: Request, db: DBSession = Depends(get_db)):
+    ps = db.execute(select(Player).where(Player.active == True).order_by(Player.name)).scalars().all()
+    return [player_out(p, request) for p in ps]
 
 
 @app.post("/api/players")
-def create_player(data: PlayerCreate, db: DBSession = Depends(get_db)):
+def create_player(data: PlayerCreate, request: Request, db: DBSession = Depends(get_db)):
     name = data.name.strip()
     if not name:
         raise HTTPException(400, "Nome obrigatório")
@@ -122,19 +123,22 @@ def create_player(data: PlayerCreate, db: DBSession = Depends(get_db)):
     db.add(p)
     db.commit()
     db.refresh(p)
-    return p
+    return player_out(p, request)
 
 
 @app.patch("/api/players/{player_id}")
-def update_player(player_id: int, data: PlayerCreate, db: DBSession = Depends(get_db)):
+def update_player(player_id: int, data: PlayerCreate, request: Request, db: DBSession = Depends(get_db)):
     p = db.get(Player, player_id)
     if not p:
         raise HTTPException(404, "Jogador não encontrado")
     p.name = data.name.strip()
-    p.score = data.score
+    if is_admin(request):
+        # Only the admin sees scores, so only the admin changes them: anyone else editing a
+        # name would otherwise overwrite the score with the form's default.
+        p.score = data.score
     p.gender = data.gender.upper()
     db.commit()
-    return p
+    return player_out(p, request)
 
 
 @app.post("/api/sessions")
@@ -163,7 +167,8 @@ def active_session(db: DBSession = Depends(get_db)):
     return {"id": s.id, "name": s.name} if s else None
 
 
-@app.get("/api/sessions/{session_id}/history.csv")
+# The export carries every player's score: admin only.
+@app.get("/api/sessions/{session_id}/history.csv", dependencies=[Depends(require_admin)])
 def session_history(session_id: int, db: DBSession = Depends(get_db)):
     s = get_session(db, session_id)
     rows = history_rows(db, s.name, session_id)
@@ -175,7 +180,8 @@ def session_history(session_id: int, db: DBSession = Depends(get_db)):
 
 
 @app.get("/api/sessions/{session_id}")
-def session_state(session_id: int, db: DBSession = Depends(get_db)):
+def session_state(session_id: int, db: DBSession = Depends(get_db), request: Request = None):
+    show_scores = request is None or is_admin(request)  # None: called in-process, not over HTTP
     s = get_session(db, session_id)
     attendance = db.execute(
         select(Attendance, Player)
@@ -191,7 +197,7 @@ def session_state(session_id: int, db: DBSession = Depends(get_db)):
         players_data.append({
             "id": p.id,
             "name": p.name,
-            "score": p.score,
+            **({"score": p.score} if show_scores else {}),
             "gender": p.gender,
             "status": a.status,
             "arrival_order": a.arrival_order,
@@ -230,12 +236,12 @@ def session_state(session_id: int, db: DBSession = Depends(get_db)):
             current["teams"][mp.team].append({
                 "id": p.id,
                 "name": p.name,
-                "score": p.score,
+                **({"score": p.score} if show_scores else {}),
                 "gender": p.gender,
                 "role": mp.role,
                 "exited": mp.exited_at is not None,
             })
-        if m.opponent:
+        if m.opponent and show_scores:
             opp_avg = opponent_average(db, m.opponent)
             if opp_avg is not None:
                 fill = [p for mp, p in mps if mp.team == "B" and mp.role != "released"]
@@ -305,7 +311,7 @@ async def attendance(session_id: int, player_id: int, data: AttendanceUpdate, db
 
 
 @app.post("/api/sessions/{session_id}/add-player")
-async def add_player_to_session(session_id: int, data: PlayerCreate, db: DBSession = Depends(get_db)):
+async def add_player_to_session(session_id: int, data: PlayerCreate, db: DBSession = Depends(get_db), request: Request = None):
     get_session(db, session_id)
     name = data.name.strip()
     # Match by name case-insensitively so a mid-session typo in capitalization
@@ -328,7 +334,8 @@ async def add_player_to_session(session_id: int, data: PlayerCreate, db: DBSessi
         db.add(Attendance(session_id=session_id, player_id=p.id, status="expected"))
     db.commit()
     await broadcast(session_id)
-    return p
+    # May be an existing player: no score unless admin. None: called in-process, not over HTTP.
+    return p if request is None else player_out(p, request)
 
 
 def next_opponent(db: DBSession, session_id: int, opponents: list[str]):
@@ -505,11 +512,12 @@ async def release_fill_in(match_id: int, player_id: int, db: DBSession = Depends
 
 
 @app.get("/api/matches/{match_id}/substitutes")
-def substitutes(match_id: int, db: DBSession = Depends(get_db), out_player_id: int | None = None):
+def substitutes(match_id: int, db: DBSession = Depends(get_db), out_player_id: int | None = None, request: Request = None):
     m = db.get(Match, match_id)
     if not m:
         raise HTTPException(404, "Partida não encontrada")
-    return substitute_candidates(db, m, out_player_id)[:8]
+    found = substitute_candidates(db, m, out_player_id)[:8]
+    return found if request is None else without_scores(found, request)
 
 
 def substitute_candidates(db: DBSession, m: Match, out_player_id: int | None = None):
