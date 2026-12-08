@@ -311,21 +311,36 @@ function renderBanner() {
   b.classList.toggle("hidden", !text);
 }
 
+// Seções de cada lista, na ordem em que aparecem; a rede entra antes de cada seção que não tem vaga.
+const NETS = { "aguarda sobra": "Se sobrar vaga dos sócios", "espera": "Lista de espera" };
+
+function section(e) {
+  return ["garantido", "confirmado"].includes(e.label) ? "ok" : e.label;
+}
+
 function rows(entries) {
   if (!entries.length) return `<div class="empty">Ninguém ainda</div>`;
-  return entries.map(e => {
+  let prev = "ok";
+  const items = entries.map(e => {
+    const sec = section(e);
+    const net = sec !== prev && NETS[sec] ? `<li class="net" role="presentation">${NETS[sec]}</li>` : "";
+    prev = sec;
+    const mine = e.player_id === me;
+    // A etiqueta só aparece quando diz algo que a rede não diz (a posição na espera, depois das 17h).
     const label = labelText(e);
-    const cls = ["garantido", "confirmado"].includes(e.label) ? "ok" : e.label === "aguarda sobra" ? "wait" : "";
+    const tag = sec !== "ok" && label !== e.label ? `<span class="tag">${esc(label)}</span>` : "";
     const rm = data.admin
       ? `<button class="rm" type="button" data-remove="${e.player_id}" aria-label="Tirar ${esc(e.name)} da lista">✕</button>` : "";
-    return `<div class="row${e.player_id === me ? " me" : ""}">
-      <span class="who">${e.position}. ${esc(e.name)}</span><span class="tag ${cls}">${esc(label)}</span>${rm}</div>`;
-  }).join("");
+    return `${net}<li class="row${mine ? " me" : ""}${sec !== "ok" ? " waiting" : ""}">
+      <span class="num">${e.position}</span><span class="who">${esc(e.name)}</span>${mine ? `<span class="you">você</span>` : ""}${tag}${rm}</li>`;
+  });
+  return `<ol class="roster">${items.join("")}</ol>`;
 }
 
 function renderLists() {
-  $("membersHead").textContent = `Sócios (${data.members.length}/16)`;
-  $("othersHead").textContent = `Não sócios (${data.others.length})`;
+  const n = data.members.length, m = data.others.length;
+  $("membersHead").textContent = `${n} ${n === 1 ? "nome" : "nomes"} · 16 vagas`;
+  $("othersHead").textContent = `${m} ${m === 1 ? "nome" : "nomes"} · 8 a 12 vagas`;
   $("members").innerHTML = rows(data.members);
   $("others").innerHTML = rows(data.others);
 }

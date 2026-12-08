@@ -10,14 +10,35 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
   <style>
-    /* Mesma identidade do resto do app (style.css), com letra e botões maiores:
-       muita gente do grupo usa só esta página, e há pessoas mais velhas. */
+    /* Mesma identidade do app (style.css): azul de quadra, laranja da bola, areia.
+       Letra e botões maiores que no resto do app: há pessoas mais velhas no grupo.
+       No celular tudo empilha; no PC, "você" à esquerda e as duas listas lado a lado. */
     html { -webkit-text-size-adjust: 100%; }
-    .lista { max-width: 560px; font-size: 18px; line-height: 1.35; }
-    .lista-header .inner { max-width: 560px; }
+    .lista { font-size: 18px; line-height: 1.35; padding-top: 20px; }
     #title::before { content: "🏐 "; }
-    #banner { margin-top: 6px; font-size: 16px; color: rgba(255,255,255,.85); }
+    #banner { margin-top: 4px; font-size: 16px; color: rgba(255,255,255,.85); }
     #banner b { color: white; }
+
+    .lista-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "me" "socios" "outros" "regras" "adm" "foot"; max-width: 560px; margin: 0 auto; }
+    .area-me { grid-area: me; }
+    #lists { display: contents; }
+    #socios { grid-area: socios; }
+    #outros { grid-area: outros; }
+    #admin { grid-area: adm; }
+    #footer { grid-area: foot; }
+    .lista-grid > *, #lists > section { margin: 0; min-width: 0; }
+    #regras { grid-area: regras; }
+    @media (min-width: 960px) {
+      .lista-grid { max-width: none; align-items: start;
+        grid-template-columns: 340px minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: auto auto auto 1fr;
+        grid-template-areas: "me socios outros" "regras socios outros" "adm socios outros" "foot socios outros"; }
+      #footer { text-align: left; }
+    }
+
+    .area-me .panel { margin: 0; }
+    .area-me h2, .lista h2 { font-size: 21px; margin: 0 0 10px; }
     .linklike { background: none; border: 0; padding: 4px 2px; margin-left: 6px; font: inherit; color: var(--court); text-decoration: underline; cursor: pointer; }
     .linklike:hover { background: none; color: var(--court-dark); }
     .hello { margin: 0 0 8px; font-size: 19px; }
@@ -34,34 +55,53 @@
     .notice { background: var(--sand); border: 1px dashed var(--border); border-radius: 10px; padding: 16px 12px; margin: 8px 0; text-align: center; font-size: 19px; font-weight: 600; }
     .status { text-align: center; color: #5b6b7a; margin: 4px 0 0; }
     .error { color: var(--danger); font-size: 18px; font-weight: 600; text-align: center; margin: 8px 0; }
-    .search { width: 100%; padding: 14px; font-size: 19px; border-radius: 10px; margin: 6px 0; }
+    .search { width: 100%; padding: 14px; font-size: 19px; border-radius: 10px; margin: 2px 0 6px; }
     .question { font-family: var(--font-display); font-size: 21px; font-weight: 700; margin: 12px 0 4px; text-align: center; }
     .result { display: block; width: 100%; min-height: 56px; text-align: left; padding: 12px; font-size: 19px; margin: 6px 0; border-left: 3px solid var(--court); }
-    .lista h2 { font-size: 19px; margin: 0 0 10px; }
-    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 10px; margin: 6px 0; border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 8px; }
-    .row .who { overflow-wrap: anywhere; font-weight: 500; }
-    .row.me { border-left-color: var(--ball); background: #fdf3ea; font-weight: 700; }
-    .row.me .who { font-weight: 700; }
-    .tag { flex: none; font-size: 14px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--sand); color: var(--ink); }
-    .tag.ok { background: var(--court); color: white; }
-    .tag.wait { background: var(--ball); color: white; }
+    :focus-visible { outline: 3px solid var(--ball); outline-offset: 2px; }
+
+    /* As listas: como a súmula do jogo, número numa coluna fixa e uma linha fina entre os nomes.
+       Quem tem vaga não leva etiqueta; a rede separa quem joga de quem espera. */
+    .list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+    .list-head h2 { margin: 0; }
+    .list-count { color: #5b6b7a; font-size: 15px; }
+    .roster { list-style: none; margin: 0; padding: 0; }
+    .row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid #eee7d8; }
+    .row:last-child { border-bottom: 0; }
+    .row .num { flex: none; width: 2ch; text-align: right; font-family: var(--font-display); font-weight: 700; font-size: 19px; color: var(--court); font-variant-numeric: tabular-nums; }
+    .row .who { flex: 1; overflow-wrap: anywhere; }
+    .row.me { background: #fdf3ea; box-shadow: inset 4px 0 0 var(--ball); border-radius: 6px; font-weight: 700; }
+    .row.me .num { color: var(--ball); }
+    .row .you { flex: none; font-size: 14px; font-weight: 700; color: var(--ball); }
+    .row.waiting .num { color: #8a97a3; }
+    .tag { flex: none; font-size: 14px; color: #5b6b7a; }
+    .net { margin: 10px -16px 4px; padding: 7px 16px 6px; font-size: 15px; font-weight: 600; color: var(--court-dark);
+      border-top: 4px solid var(--court-dark);
+      background:
+        repeating-linear-gradient(45deg, rgba(18,77,99,.16) 0 1px, transparent 1px 11px),
+        repeating-linear-gradient(-45deg, rgba(18,77,99,.16) 0 1px, transparent 1px 11px),
+        #eef4f6; }
     .empty { color: #5b6b7a; padding: 6px 2px; }
-    .rm { flex: none; min-width: 44px; min-height: 44px; margin-left: 2px; border: 0; border-radius: 8px; background: none; color: var(--danger); font-size: 20px; font-weight: 700; padding: 0; }
+    .rm { flex: none; min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: none; color: var(--danger); font-size: 20px; font-weight: 700; padding: 0; }
     .rm:hover { background: #fbe4e2; }
+
+    #regras h2 { font-size: 17px; margin: 0 0 6px; }
+    #regras ul { margin: 0; padding-left: 1.1em; font-size: 16px; color: #3c4a5c; }
+    #regras li { margin: 4px 0; }
     .adm { display: block; width: 100%; min-height: 56px; margin: 8px 0; padding: 12px; font-size: 19px; font-weight: 600; }
     .adm-head { font-family: var(--font-display); font-weight: 700; font-size: 19px; margin: 16px 0 4px; }
     .adm-help { color: #5b6b7a; font-size: 15px; margin-bottom: 4px; }
-    .falta { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px; border-bottom: 1px solid var(--sand); cursor: pointer; }
+    .falta { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px; border-bottom: 1px solid #eee7d8; cursor: pointer; }
     .falta input { width: 28px; height: 28px; flex: none; }
-    .dia { display: block; padding: 14px 6px; border-bottom: 1px solid var(--sand); color: var(--court); }
-    #footer { margin: 20px 0 8px; text-align: center; font-size: 15px; }
-    #footer .linklike { font-size: 15px; color: #5b6b7a; }
+    .dia { display: block; padding: 14px 6px; border-bottom: 1px solid #eee7d8; color: var(--court); }
+    #footer { text-align: center; font-size: 15px; padding-bottom: 12px; }
+    #footer .linklike { font-size: 15px; color: #5b6b7a; margin-left: 0; }
     #loginForm { display: flex; gap: 8px; margin-top: 8px; }
-    #loginForm input { flex: 1; }
+    #loginForm input { flex: 1; min-width: 0; }
   </style>
 </head>
 <body>
-<header class="site-header lista-header">
+<header class="site-header">
   <div class="inner">
     <div>
       <h1 id="title">Vôlei</h1>
@@ -70,50 +110,65 @@
   </div>
 </header>
 <main id="lista-app" class="app lista">
-  <section id="pick" class="panel hidden">
-    <label for="search"><b>Digite seu nome</b></label>
-    <input id="search" class="search" type="search" placeholder="🔎 Digite seu nome" autocomplete="off" autocorrect="off" spellcheck="false">
-    <div id="results"></div>
-    <div id="pickError" class="error hidden" role="alert"></div>
-  </section>
+  <div class="lista-grid">
+    <div class="area-me">
+      <section id="pick" class="panel hidden">
+        <h2><label for="search">Quem é você?</label></h2>
+        <input id="search" class="search" type="search" placeholder="Digite seu nome" autocomplete="off" autocorrect="off" spellcheck="false">
+        <div id="results"></div>
+        <div id="pickError" class="error hidden" role="alert"></div>
+      </section>
 
-  <section id="me" class="panel hidden">
-    <div class="hello">Olá, <b id="myName"></b> 👋 <button id="notMe" class="linklike" type="button">não sou eu</button></div>
-    <div id="action"></div>
-    <div id="error" class="error hidden" role="alert"></div>
-    <div id="status" class="status"></div>
-  </section>
+      <section id="me" class="panel hidden">
+        <div class="hello">Olá, <b id="myName"></b> 👋 <button id="notMe" class="linklike" type="button">não sou eu</button></div>
+        <div id="action"></div>
+        <div id="error" class="error hidden" role="alert"></div>
+        <div id="status" class="status"></div>
+      </section>
 
-  <div id="loadError" class="error hidden" role="alert"></div>
+      <div id="loadError" class="error hidden" role="alert"></div>
+    </div>
 
-  <div id="lists">
-    <section class="panel">
-      <h2 id="membersHead"></h2>
-      <div id="members"></div>
+    <div id="lists">
+      <section id="socios" class="panel">
+        <div class="list-head"><h2>Sócios</h2><span id="membersHead" class="list-count"></span></div>
+        <div id="members"></div>
+      </section>
+      <section id="outros" class="panel">
+        <div class="list-head"><h2>Não sócios</h2><span id="othersHead" class="list-count"></span></div>
+        <div id="others"></div>
+      </section>
+    </div>
+
+    <section id="regras" class="panel inner">
+      <h2>Como funciona</h2>
+      <ul>
+        <li>A lista abre às 10h do dia do jogo e fecha às 17h.</li>
+        <li>Sócios têm 16 vagas garantidas.</li>
+        <li>Não sócios têm 8 vagas garantidas. Às 17h, as vagas de sócio que sobrarem vão para eles, até 12.</li>
+        <li>Para desistir, toque em Desistir até as 17:30. Depois disso, fale com a admin.</li>
+        <li>Quem deu o nome e não foi fica fora do próximo jogo.</li>
+      </ul>
     </section>
-    <section class="panel">
-      <h2 id="othersHead"></h2>
-      <div id="others"></div>
+
+    <section id="admin" class="panel inner hidden">
+      <h2>Admin</h2>
+      <div id="adminControls"></div>
+      <div id="adminError" class="error hidden" role="alert"></div>
+      <div id="faltasBox"></div>
+      <div id="diasBox"></div>
     </section>
+
+    <footer id="footer">
+      <button id="loginLink" class="linklike hidden" type="button">Entrar como admin</button>
+      <button id="logoutLink" class="linklike hidden" type="button">Sair (admin)</button>
+      <form id="loginForm" class="hidden">
+        <input id="senha" type="password" placeholder="Senha de admin" autocomplete="current-password" aria-label="Senha de admin" required>
+        <button type="submit" class="primary">Entrar</button>
+      </form>
+      <div id="loginError" class="error hidden" role="alert"></div>
+    </footer>
   </div>
-
-  <section id="admin" class="panel inner hidden">
-    <h2>Admin</h2>
-    <div id="adminControls"></div>
-    <div id="adminError" class="error hidden" role="alert"></div>
-    <div id="faltasBox"></div>
-    <div id="diasBox"></div>
-  </section>
-
-  <footer id="footer">
-    <button id="loginLink" class="linklike hidden" type="button">Entrar como admin</button>
-    <button id="logoutLink" class="linklike hidden" type="button">Sair (admin)</button>
-    <form id="loginForm" class="hidden">
-      <input id="senha" type="password" placeholder="Senha de admin" autocomplete="current-password" aria-label="Senha de admin" required>
-      <button type="submit" class="primary">Entrar</button>
-    </form>
-    <div id="loginError" class="error hidden" role="alert"></div>
-  </footer>
 </main>
 <script src="/static/lista.js"></script>
 </body>
