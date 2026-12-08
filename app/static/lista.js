@@ -4,13 +4,13 @@ const API_URL = location.pathname.replace(/^\/lista/, "/api/lista").replace(/\/$
 const FETCH_GAP_MS = 500;      // no máximo uma busca a cada 0,5s
 const RELOAD_MS = 60000;       // vira etiquetas às 17:00/17:30 sem aviso do servidor
 const FAST_TICK_WINDOW_MS = 120000;
-const REQUEST_TIMEOUT_MS = 10000;  // um pedido parado não pode travar as atualizações
+const REQUEST_TIMEOUT_MS = 20000;  // um pedido parado não pode travar as atualizações (no pico das 10h a resposta pode levar alguns segundos)
 const OFFSET_SAMPLES = 5;
 const PLAYERS_RETRY_MS = 3000;
 const PLAYERS_REFRESH_MS = 10000;  // busca sem resultado: relê os jogadores no máximo a cada 10s
 
 let data = null;               // último JSON de /api/lista
-let dataServerMs = -Infinity;  // server_now do JSON aceito (para descartar respostas atrasadas)
+let dataRev = -1, dataBoot = null;  // revisão do JSON aceito (para descartar respostas atrasadas)
 let offset = 0;                // hora do servidor − Date.now()
 let offsetSamples = [];        // últimas medidas (cada uma é um limite inferior: a resposta demorou)
 let players = null;            // /api/lista/jogadores
@@ -69,19 +69,22 @@ function serverMs(iso) {
 const nowMs = () => Date.now() + offset;
 const hhmm = iso => iso.slice(11, 16);
 
-// `own`: resposta da própria inscrição/desistência, sempre aceita. Uma busca que o servidor
-// atendeu entre o horário do pedido e a gravação teria server_now maior e a lista sem ela.
-// O offset só vem das buscas (GET): o server_now de um POST é a chegada do pedido, e a
-// resposta demora o tempo da gravação. Cada medida subestima a hora do servidor pelo atraso
-// da resposta, então vale a maior das últimas: o botão nunca habilita antes das 10:00.
-function accept(payload, own = false) {
-  const t = serverMs(payload.server_now);
-  if (!own) {
-    offsetSamples = [...offsetSamples, t - Date.now()].slice(-OFFSET_SAMPLES);
+// Cada JSON traz a revisão da lista (`rev`), que o servidor aumenta a cada mudança: vale o de
+// revisão mais alta, e um que chega atrasado com revisão menor é descartado. `boot` muda quando
+// o servidor reinicia (a revisão recomeça do zero), e aí o novo sempre vale.
+// `fromGet`: só as buscas (GET) medem o offset do relógio. O server_now de um POST ou de um
+// aviso é a chegada do pedido de alguém, e chega depois do tempo da gravação. Cada medida
+// subestima a hora do servidor pelo atraso da resposta, então vale a maior das últimas: o
+// botão nunca habilita antes das 10:00.
+function accept(payload, fromGet = false) {
+  if (fromGet) {
+    offsetSamples = [...offsetSamples, serverMs(payload.server_now) - Date.now()].slice(-OFFSET_SAMPLES);
     offset = Math.max(...offsetSamples);
   }
-  if (t < dataServerMs && !own) return;  // resposta mais velha que a que já está na tela
-  dataServerMs = t;
+  if (payload.boot === dataBoot && payload.rev < dataRev) return;  // mais velho que o que está na tela
+  dataBoot = payload.boot;
+  dataRev = payload.rev;
+  if (!("admin" in payload)) payload = {...payload, admin: data ? data.admin : false};  // o aviso é igual para todos
   data = payload;
   if (players) $("loadError").classList.add("hidden");
   render();
@@ -101,7 +104,7 @@ async function doFetch() {
   fetching = true;
   lastFetch = Date.now();
   try {
-    accept(await api(API_URL));
+    accept(await api(API_URL), true);
     ensurePlayers();
     refreshAdminData();
   } catch (e) {
@@ -123,7 +126,17 @@ function connectWS() {
   const ws = new WebSocket(`${proto}://${location.host}/ws/lista`);
   ws.onopen = () => scheduleFetch();  // pode ter perdido avisos enquanto estava fora
   ws.onmessage = e => {
-    try { if (JSON.parse(e.data).type === "refresh") scheduleFetch(); } catch (_) {}
+    let msg;
+    try { msg = JSON.parse(e.data); } catch (_) { return; }
+    // A lista já vem no aviso: mostra sem pedir de novo ao servidor (no pico das 10h, 50 celulares
+    // buscando a lista a cada inscrição travavam o servidor). Aviso de outro dia, ou sem a lista: busca.
+    if (msg.type === "list" && msg.data && data && msg.data.day === data.day) {
+      accept(msg.data);
+      ensurePlayers();
+      if (data.admin) refreshAdminData();
+    } else if (msg.type === "list" || msg.type === "refresh") {
+      scheduleFetch();
+    }
   };
   ws.onclose = () => setTimeout(connectWS, 2000);
 }
@@ -267,7 +280,7 @@ async function act(kind) {
   btn.disabled = true;
   setError("");
   try {
-    accept(await api(`/api/lista/${data.day}/${kind}`, {method: "POST", body: JSON.stringify({player_id: me})}), true);
+    accept(await api(`/api/lista/${data.day}/${kind}`, {method: "POST", body: JSON.stringify({player_id: me})}));
   } catch (e) {
     if (kind === "inscrever" && e.status === 404) {  // jogador desativado ou apagado
       inFlight = false;
@@ -533,7 +546,7 @@ $("lists").addEventListener("click", e => {
   const id = Number(b.dataset.remove);
   const entry = findEntry(id);
   if (!entry || !confirm(`Tirar ${entry.name} da lista?`)) return;
-  adminRun(async () => accept(await api(`/api/lista/${data.day}/remover`, {method: "POST", body: JSON.stringify({player_id: id})}), true));
+  adminRun(async () => accept(await api(`/api/lista/${data.day}/remover`, {method: "POST", body: JSON.stringify({player_id: id})})));
 });
 
 $("adminControls").addEventListener("click", e => {

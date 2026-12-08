@@ -308,14 +308,32 @@ def test_non_game_day_refuses_signup(client, db, clock):
     assert r.json()["detail"] == "Sem jogo neste dia"
 
 
-def test_ws_lista_gets_refresh_on_signup(db, clock, monkeypatch):
+def test_ws_lista_gets_the_list_itself_on_signup(db, clock, monkeypatch):
+    # At 10:00 every open page used to refetch after each signup; now the list comes in the push.
     monkeypatch.delenv("ADMIN_SENHA", raising=False)
     pid = add_player(db, "Ana")
     clock(datetime(2026, 12, 9, 10, 1))
     with TestClient(app) as c, c.websocket_connect("/ws/lista") as ws:
-        assert signup(c, WED, pid).status_code == 200
-        assert ws.receive_json() == {"type": "refresh"}
+        r = signup(c, WED, pid)
+        assert r.status_code == 200
+        msg = ws.receive_json()
+        assert msg["type"] == "list"
+        assert msg["data"]["day"] == WED.isoformat()
+        assert [e["name"] for e in msg["data"]["members"]] == ["Ana"]
+        assert "admin" not in msg["data"]  # the same for every page; each keeps its own flag
+        assert msg["data"]["rev"] == r.json()["rev"]
     assert not realtime.lista_connections
+
+
+def test_revision_grows_with_each_change_and_gets_carry_it(client, db, clock):
+    ids = [add_player(db, n) for n in ("Ana", "Bia")]
+    clock(datetime(2026, 12, 9, 10, 1))
+    before = client.get(f"/api/lista/{WED.isoformat()}").json()["rev"]
+    r1 = signup(client, WED, ids[0]).json()
+    r2 = signup(client, WED, ids[1]).json()
+    assert before < r1["rev"] < r2["rev"]
+    assert r1["boot"] == r2["boot"]
+    assert client.get(f"/api/lista/{WED.isoformat()}").json()["rev"] == r2["rev"]
 
 
 class GrowingSocket:

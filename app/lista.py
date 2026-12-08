@@ -1,5 +1,6 @@
 """Attendance list API for players: sign up, withdraw, member answer and live refresh."""
 import logging
+import secrets
 import threading
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
@@ -84,6 +85,8 @@ def sync_session(db: DBSession, day: date, now: datetime) -> int | None:
     are no longer confirmed lose theirs while still "expected". Anyone without a Signup that day
     ("+ fora da lista") and anyone already marked otherwise is left alone.
     """
+    if now < at(day, CLOSE_TIME):  # before 17:00 nobody is confirmed yet: skip the queries
+        return None
     session = latest_session(db, day)
     if session is None:
         return None
@@ -105,7 +108,7 @@ def sync_session(db: DBSession, day: date, now: datetime) -> int | None:
     return session.id if changed else None
 
 
-async def notify(day: date, session_id: int | None = None) -> None:
+async def notify(day: date, session_id: int | None = None, payload: dict | None = None) -> None:
     # Called after the commit: a failed push must not turn a saved change into an error response.
     if session_id is not None:
         try:
@@ -113,7 +116,7 @@ async def notify(day: date, session_id: int | None = None) -> None:
         except Exception:
             log.exception("Falha ao avisar as páginas da sessão %s", session_id)
     try:
-        await broadcast_lista()
+        await broadcast_lista(payload)
     except Exception:
         log.exception("Falha ao avisar as páginas da lista (%s)", day)
 
@@ -125,6 +128,19 @@ async def notify(day: date, session_id: int | None = None) -> None:
 # first read to its commit: check-then-act guards (one active session, one "expected" Attendance per
 # player) stay atomic, as they were on the loop. The WebSocket push happens after releasing it.
 WRITE_LOCK = threading.Lock()
+
+# Revision of the list data, bumped under WRITE_LOCK after each committed list change. Every payload
+# carries the revision read before its queries, so its data is at least that new: a page keeps the
+# highest one it has seen and drops older payloads that arrive late (pushes are sent outside the lock,
+# and the lock is not taken in arrival order). BOOT tells a restarted server apart (revisions restart).
+BOOT = secrets.token_hex(4)
+_rev = 0
+
+
+def bump_rev() -> None:
+    """Call under WRITE_LOCK, after the commit."""
+    global _rev
+    _rev += 1
 
 
 async def arrival_time() -> datetime:
@@ -152,15 +168,22 @@ def sync_after_change(db: DBSession, day: date) -> int | None:
     return session_id
 
 
-def push(day: date, session_id: int | None = None) -> None:
-    """Sends the WebSocket refresh from a write route (a pool thread), after the commit."""
+def push(day: date, session_id: int | None = None, payload: dict | None = None) -> None:
+    """Sends the WebSocket push from a write route (a pool thread), after the commit: the day's list
+    itself when given (pages show it without asking), otherwise a "refresh" (pages refetch)."""
     try:
-        from_thread.run(notify, day, session_id)
+        from_thread.run(notify, day, session_id, payload)
     except Exception:  # a saved change must never become an error response
         log.exception("Falha ao avisar as páginas (%s)", day)
 
 
 def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> dict:
+    return {**day_payload(db, day, now), "admin": is_admin(request)}
+
+
+def day_payload(db: DBSession, day: date, now: datetime) -> dict:
+    """The day's list as every page shows it (the same for everybody: no admin flag)."""
+    rev = _rev  # read before the queries: the data is at least this new
     cancelled = cancelled_days(db)
     suspended = suspended_ids(db, day, cancelled)
     state = _day_state(db, day, now, suspended)
@@ -178,9 +201,17 @@ def list_payload(db: DBSession, day: date, now: datetime, request: Request) -> d
         "others": [asdict(e) for e in state.others],
         "closed": state.closed,
         "suspended_ids": sorted(suspended),
-        "admin": is_admin(request),
         "server_now": now.isoformat(timespec="microseconds"),
+        "rev": rev,
+        "boot": BOOT,
     }
+
+
+def changed_payload(db: DBSession, day: date, now: datetime) -> dict:
+    """After a list change, under WRITE_LOCK: a new revision and the day's list as of this change,
+    computed once and both pushed to every page and returned to the one who made it."""
+    bump_rev()
+    return day_payload(db, day, now)
 
 
 LISTA_PAGE = Path(__file__).parent / "templates" / "lista.html"
@@ -259,8 +290,9 @@ def sign_up(data: date, req: PlayerRef, request: Request,
             db.rollback()
             raise HTTPException(409, ALREADY_IN)
         session_id = sync_after_change(db, data)
-    push(data, session_id)
-    return list_payload(db, data, now, request)
+        payload = changed_payload(db, data, now)
+    push(data, session_id, payload)
+    return {**payload, "admin": is_admin(request)}
 
 
 @router.post("/api/lista/{data}/desistir")
@@ -276,8 +308,9 @@ def withdraw(data: date, req: PlayerRef, request: Request,
         signup.withdrawn_at = now
         db.commit()
         session_id = sync_after_change(db, data)
-    push(data, session_id)
-    return list_payload(db, data, now, request)
+        payload = changed_payload(db, data, now)
+    push(data, session_id, payload)
+    return {**payload, "admin": is_admin(request)}
 
 
 @router.post("/api/lista/{data}/remover", dependencies=[Depends(require_admin)])
@@ -291,8 +324,9 @@ def remove(data: date, req: PlayerRef, request: Request,
         signup.withdrawn_at = now
         db.commit()
         session_id = sync_after_change(db, data)
-    push(data, session_id)
-    return list_payload(db, data, now, request)
+        payload = changed_payload(db, data, now)
+    push(data, session_id, payload)
+    return {**payload, "admin": is_admin(request)}
 
 
 @router.post("/api/lista/{data}/cancelar", dependencies=[Depends(require_admin)])
@@ -307,6 +341,7 @@ def set_cancelled(data: date, req: CancelUpdate, db: DBSession = Depends(get_db)
             db.commit()
         except IntegrityError:  # two taps at once: the other request already cancelled it
             db.rollback()
+        bump_rev()
     # Suspensions are computed from the cancelled days, so other days' lists may have changed too.
     push(data)
     return {"day": data.isoformat(), "cancelled": req.cancelled}
@@ -407,6 +442,7 @@ def set_absence(data: date, req: AbsenceUpdate,
             db.commit()
         except IntegrityError:  # two taps at once: the other request already confirmed it
             db.rollback()
+        bump_rev()
         # The suspension day's list gains or loses this player's signup.
         session_id = sync_after_change(db, affected)
     push(affected, session_id)
