@@ -25,6 +25,7 @@ MISSING_COLUMNS = {
     ("sessions", "opponents"): "TEXT",
     ("sessions", "team_affinity"): "BOOLEAN NOT NULL DEFAULT 0",
     ("players", "is_member"): "BOOLEAN",
+    ("players", "staff"): "BOOLEAN NOT NULL DEFAULT 0",
     ("sessions", "game_date"): "DATE",
     ("matches", "opponent"): "VARCHAR(120)",
     ("matches", "winner"): "VARCHAR(1)",

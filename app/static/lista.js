@@ -345,7 +345,7 @@ function rows(entries) {
     const rm = data.admin
       ? `<button class="rm" type="button" data-remove="${e.player_id}" aria-label="Tirar ${esc(e.name)} da lista">✕</button>` : "";
     return `${net}<li class="row${mine ? " me" : ""}${sec !== "ok" ? " waiting" : ""}">
-      <span class="num">${e.position}</span><span class="who">${esc(e.name)}</span>${mine ? `<span class="you">você</span>` : ""}${tag}${rm}</li>`;
+      <span class="num">${e.position}</span><span class="who">${esc(e.name)}</span>${e.staff ? `<span class="tag">funcionário</span>` : ""}${mine ? `<span class="you">você</span>` : ""}${tag}${rm}</li>`;
   });
   return `<ol class="roster">${items.join("")}</ol>`;
 }

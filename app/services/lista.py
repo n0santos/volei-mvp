@@ -56,6 +56,7 @@ class SignupIn:
     created_at: datetime
     withdrawn_at: datetime | None = None
     seq: int = 0  # Signup.id: desempate quando created_at é igual
+    staff: bool = False  # funcionário: aparece com os não sócios, mas a vaga segue a fila dos sócios
 
 
 @dataclass
@@ -66,6 +67,7 @@ class Entry:
     position: int
     label: str
     wait_position: int | None
+    staff: bool = False
 
 
 @dataclass
@@ -90,38 +92,57 @@ def _open_label(member: bool, position: int) -> str:
     return "espera"
 
 
-def _entries(signups: list[SignupIn], label) -> list[Entry]:
-    return [Entry(s.player_id, s.name, s.member, i, *label(s, i)) for i, s in enumerate(signups, 1)]
+def _queue(s: SignupIn) -> bool:
+    """A fila da vaga: True = sócios (sócios e funcionários), False = não sócios (limite de 8 a 12)."""
+    return s.member or s.staff
+
+
+def _entries(signups: list[SignupIn], labels: dict[int, tuple[str, int | None]]) -> list[Entry]:
+    return [Entry(s.player_id, s.name, s.member, i, *labels[id(s)], s.staff) for i, s in enumerate(signups, 1)]
+
+
+def _merge_staff(base: list[SignupIn], staff: list[SignupIn]) -> list[SignupIn]:
+    """Põe cada funcionário na lista dos não sócios pela ordem de inscrição, sem mexer na ordem dos outros."""
+    out = list(base)
+    for f in staff:
+        i = next((k for k, s in enumerate(out) if not s.staff and _order(s) > _order(f)), len(out))
+        out.insert(i, f)
+    return out
 
 
 def compute_list(signups: list[SignupIn], day: date, now: datetime) -> ListState:
-    """Recalcula a lista do dia a partir das inscrições, em ordem de (created_at, seq)."""
+    """Recalcula a lista do dia a partir das inscrições, em ordem de (created_at, seq).
+
+    As vagas são decididas por fila (_queue); a tela mostra por `member`: o funcionário fica
+    na coluna dos não sócios com o rótulo que ganhou na fila dos sócios.
+    """
     ordered = sorted(signups, key=_order)
     close = at(day, CLOSE_TIME)
 
     if now < close:
         active = [s for s in ordered if s.created_at <= now and (s.withdrawn_at is None or s.withdrawn_at > now)]
-        def open_label(s: SignupIn, i: int) -> tuple[str, None]:
-            return (_open_label(s.member, i), None)
-
+        labels = {}
+        for queue in (True, False):
+            for i, s in enumerate([s for s in active if _queue(s) == queue], 1):
+                labels[id(s)] = (_open_label(queue, i), None)
         return ListState(
-            members=_entries([s for s in active if s.member], open_label),
-            others=_entries([s for s in active if not s.member], open_label),
+            members=_entries([s for s in active if s.member], labels),
+            others=_entries([s for s in active if not s.member], labels),
             closed=False,
             confirmed_ids=set(),
         )
 
     base = [s for s in ordered if s.created_at <= close and (s.withdrawn_at is None or s.withdrawn_at > close)]
-    S = [s for s in base if s.member]
-    N = [s for s in base if not s.member]
+    S = [s for s in base if _queue(s)]
+    N = [s for s in base if not _queue(s)]
     n = min(len(N), NONMEMBER_MAX, MAX_TOTAL - min(len(S), MEMBER_PRIORITY))
     s_count = min(len(S), MAX_TOTAL - n)
     confirmed = {True: S[:s_count], False: N[:n]}
     waiting = {True: S[s_count:], False: N[n:]}
 
-    def fits(member: bool) -> bool:
+    def fits(queue: bool) -> bool:
         total = len(confirmed[True]) + len(confirmed[False])
-        return total < MAX_TOTAL and (member or len(confirmed[False]) < NONMEMBER_MAX)
+        return total < MAX_TOTAL and (queue or len(confirmed[False]) < NONMEMBER_MAX)
 
     # Eventos depois do fechamento, ordenados por (horário, seq, tipo): no mesmo instante decide o seq
     # entre inscrições diferentes; o tipo (entrada 0, saída 1) só desempata eventos da mesma inscrição.
@@ -131,7 +152,7 @@ def compute_list(signups: list[SignupIn], day: date, now: datetime) -> ListState
     events.sort(key=lambda e: e[:3])
 
     for _, _, kind, s in events:
-        own = s.member
+        own = _queue(s)
         if kind == 0:
             (confirmed if fits(own) else waiting)[own].append(s)
         elif s in confirmed[own]:
@@ -143,13 +164,18 @@ def compute_list(signups: list[SignupIn], day: date, now: datetime) -> ListState
         elif s in waiting[own]:
             waiting[own].remove(s)
 
-    def closed_entries(member: bool) -> list[Entry]:
-        conf, wait = confirmed[member], waiting[member]
-        return _entries(conf + wait, lambda s, i: ("confirmado", None) if i <= len(conf) else ("espera", i - len(conf)))
+    labels = {}
+    for queue in (True, False):
+        labels.update({id(s): ("confirmado", None) for s in confirmed[queue]})
+        labels.update({id(s): ("espera", i) for i, s in enumerate(waiting[queue], 1)})
+
+    staff_conf = [s for s in confirmed[True] if not s.member]
+    staff_wait = [s for s in waiting[True] if not s.member]
+    others = _merge_staff(confirmed[False], staff_conf) + _merge_staff(waiting[False], staff_wait)
 
     return ListState(
-        members=closed_entries(True),
-        others=closed_entries(False),
+        members=_entries([s for s in confirmed[True] + waiting[True] if s.member], labels),
+        others=_entries(others, labels),
         closed=True,
         confirmed_ids={s.player_id for s in confirmed[True] + confirmed[False]},
     )

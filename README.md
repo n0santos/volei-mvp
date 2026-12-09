@@ -94,6 +94,7 @@ Regras (as do aviso do grupo, aplicadas pelo app):
 - **Suspensão:** quem deu o nome e não foi fica sem poder se inscrever no próximo jogo (a admin confirma as faltas, uma por uma).
 - A lista é sempre recalculada a partir das inscrições: não existe "lista final" guardada.
 - Cada jogador responde uma vez se é sócio ou não. Depois, só a admin muda.
+- **Funcionário** (etiqueta da admin em **⚙ Jogadores**, só para não sócio): aparece na lista dos não sócios, mas não conta no limite de 8 a 12; a vaga dele segue a fila dos sócios, pela ordem de inscrição. A etiqueta é lida na hora, então mudar refaz a lista do dia.
 
 Quem não está cadastrado vê "peça para a admin te cadastrar": o cadastro continua em **⚙ Jogadores**.
 

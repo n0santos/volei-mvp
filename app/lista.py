@@ -17,7 +17,7 @@ from .admin import is_admin, require_admin
 from .database import get_db
 from .models import Absence, Attendance, CancelledDay, Player, Session as GameSession, Signup
 from .realtime import broadcast, broadcast_lista, lista_connections
-from .schemas import AbsenceUpdate, CancelUpdate, MemberUpdate, PlayerRef
+from .schemas import AbsenceUpdate, CancelUpdate, MemberUpdate, PlayerRef, StaffUpdate
 from .session_ops import open_session
 from .services import lista as lista_service
 from .services.lista import (
@@ -56,7 +56,7 @@ def _day_state(db: DBSession, day: date, now: datetime, suspended: set[int]) -> 
         select(Signup).where(Signup.game_date == day).options(selectinload(Signup.player))
     ).all()
     return compute_list([
-        SignupIn(s.player_id, s.player.name, s.member, s.created_at, s.withdrawn_at, seq=s.id)
+        SignupIn(s.player_id, s.player.name, s.member, s.created_at, s.withdrawn_at, seq=s.id, staff=s.player.staff)
         for s in signups if s.player_id not in suspended
     ], day, now)
 
@@ -460,6 +460,23 @@ def set_member(player_id: int, req: MemberUpdate, request: Request, db: DBSessio
         player.is_member = req.is_member
         db.commit()
         return {"id": player.id, "is_member": player.is_member}
+
+
+@router.post("/api/players/{player_id}/funcionario", dependencies=[Depends(require_admin)])
+def set_staff(player_id: int, req: StaffUpdate, db: DBSession = Depends(get_db)):
+    """Lido na hora (não fica guardado na inscrição): mudar a etiqueta já refaz a lista do dia."""
+    with WRITE_LOCK:
+        player = db.get(Player, player_id)
+        if not player:
+            raise HTTPException(404, "Jogador não encontrado")
+        player.staff = req.staff
+        db.commit()
+        now = lista_service.now_local()
+        day = current_game_day(now, cancelled_days(db))
+        session_id = sync_after_change(db, day)
+        payload = changed_payload(db, day, now)
+    push(day, session_id, payload)
+    return {"id": player_id, "staff": req.staff}
 
 
 @router.websocket("/ws/lista")

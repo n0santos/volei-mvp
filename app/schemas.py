@@ -124,6 +124,10 @@ class MemberUpdate(BaseModel):
     is_member: bool
 
 
+class StaffUpdate(BaseModel):
+    staff: bool
+
+
 class CancelUpdate(BaseModel):
     cancelled: bool
 

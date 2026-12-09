@@ -464,3 +464,16 @@ def test_list_players_without_score(client, db):
     assert r.status_code == 200
     assert r.json() == [{"id": ana, "name": "Ana", "gender": "X", "is_member": True}]
     assert all("score" not in p for p in r.json())
+
+
+def test_staff_flag_admin_toggle_and_list(client, db, clock, monkeypatch):
+    pid = add_player(db, "Mauro", is_member=False)
+    clock(datetime(2026, 12, 9, 11, 0))
+    assert signup(client, WED, pid).status_code == 200
+    r = client.post(f"/api/players/{pid}/funcionario", json={"staff": True})
+    assert r.status_code == 200 and r.json() == {"id": pid, "staff": True}
+    data = client.get(f"/api/lista/{WED.isoformat()}").json()
+    assert [(e["player_id"], e["staff"]) for e in data["others"]] == [(pid, True)]
+    assert any(p["id"] == pid and p["staff"] for p in client.get("/api/players").json())
+    monkeypatch.setenv("ADMIN_SENHA", "x")
+    assert client.post(f"/api/players/{pid}/funcionario", json={"staff": False}).status_code == 401

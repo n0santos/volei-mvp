@@ -58,19 +58,33 @@ async function loadPlayers() {
     const tag = adminInfo.admin
       ? `<button type="button" class="badge member-tag" data-socio="${p.id}" data-member="${p.is_member === true ? 0 : 1}" title="Alternar sócio / não sócio">${label}</button>`
       : `<span class="badge member-tag">${label}</span>`;
+    // Funcionário só faz sentido para não sócio: a vaga dele segue a fila dos sócios.
+    const staffLabel = p.staff ? "Funcionário" : "Não é funcionário";
+    const staff = p.is_member !== false ? ""
+      : adminInfo.admin
+        ? `<button type="button" class="badge member-tag" data-staff="${p.id}" data-on="${p.staff ? 0 : 1}" title="Funcionário: a vaga segue a fila dos sócios">${staffLabel}</button>`
+        : p.staff ? `<span class="badge member-tag">Funcionário</span>` : "";
     return `
     <div class="player">
       <div class="info">
         <div class="name">${esc(p.name)}</div>
         <div class="muted">${p.gender}</div>
       </div>
-      ${tag}
+      ${staff}${tag}
     </div>
   `;
   }).join("");
 }
 
 $("masterPlayers").addEventListener("click", e => {
+  const s = e.target.closest("[data-staff]");
+  if (s) {
+    busy([s], "…", async () => {
+      await api(`/api/players/${s.dataset.staff}/funcionario`, {method: "POST", body: JSON.stringify({staff: s.dataset.on === "1"})});
+      await loadPlayers();
+    });
+    return;
+  }
   const b = e.target.closest("[data-socio]");
   if (!b) return;
   busy([b], "…", async () => {

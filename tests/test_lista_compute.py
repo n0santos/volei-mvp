@@ -132,3 +132,41 @@ def test_waitlisted_withdrawal_after_close_only_removes():
     st = compute_list(s, DAY, AFTER)
     assert st.confirmed_ids == set(range(16)) | set(range(100, 108))
     assert [(e.player_id, e.position, e.wait_position) for e in st.members if e.label == "espera"] == [(17, 17, 1)]
+
+
+# Funcionário (staff): aparece com os não sócios, mas a vaga segue a fila dos sócios.
+def staff(i, minute, out=None):
+    return SignupIn(i, f"F{i}", False, datetime(2026, 12, 9, 10, 0) + timedelta(minutes=minute), out, staff=True)
+
+
+def test_staff_shown_with_nonmembers_but_outside_their_cap():
+    # 12 não sócios já garantidos/aguardando; o funcionário vem depois e mesmo assim é garantido
+    s = [su(i, True, i) for i in range(10)] + [su(100+i, False, 100+i) for i in range(12)] + [staff(200, 200)]
+    st = compute_list(s, DAY, BEFORE)
+    mauro = [e for e in st.others if e.player_id == 200]
+    assert mauro and mauro[0].label == "garantido" and mauro[0].staff and not mauro[0].member
+    assert [e.player_id for e in st.members] == list(range(10))
+    st2 = compute_list(s, DAY, AFTER)
+    assert 200 in st2.confirmed_ids
+    assert sum(e.label == "confirmado" for e in st2.others if not e.staff) == 12
+    assert len(st2.confirmed_ids) == 23
+
+
+def test_staff_takes_a_member_slot_in_signup_order():
+    # 16 sócios antes dele: o funcionário é o 17º da fila dos sócios -> espera 1
+    s = [su(i, True, i) for i in range(16)] + [staff(200, 50)] + [su(100+i, False, 100+i) for i in range(8)]
+    before = compute_list(s, DAY, BEFORE)
+    assert [e.label for e in before.others if e.player_id == 200] == ["espera"]
+    st = compute_list(s, DAY, AFTER)
+    assert 200 not in st.confirmed_ids
+    assert [(e.label, e.wait_position) for e in st.others if e.player_id == 200] == [("espera", 1)]
+    # um sócio desiste depois das 17h: o funcionário é o próximo da fila dos sócios
+    s[0] = su(0, True, 0, out=datetime(2026, 12, 9, 17, 10))
+    assert 200 in compute_list(s, DAY, AFTER).confirmed_ids
+
+
+def test_staff_listed_among_nonmembers_in_signup_order():
+    s = [su(100, False, 0), staff(200, 1), su(101, False, 2)]
+    assert [e.player_id for e in compute_list(s, DAY, BEFORE).others] == [100, 200, 101]
+    assert [e.player_id for e in compute_list(s, DAY, AFTER).others] == [100, 200, 101]
+    assert [e.position for e in compute_list(s, DAY, AFTER).others] == [1, 2, 3]

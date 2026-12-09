@@ -36,7 +36,7 @@ def is_admin(request: Request) -> bool:
 def player_out(p, request: Request) -> dict:
     """A player as the API shows it. The skill score only goes to the admin: anyone else
     (the night screens are open to the whole group) gets no score at all."""
-    out = {"id": p.id, "name": p.name, "gender": p.gender, "active": p.active, "is_member": p.is_member}
+    out = {"id": p.id, "name": p.name, "gender": p.gender, "active": p.active, "is_member": p.is_member, "staff": p.staff}
     if is_admin(request):
         out["score"] = p.score
     return out

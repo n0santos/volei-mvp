@@ -23,6 +23,7 @@ def test_add_missing_columns_adds_is_member_and_game_date(tmp_path, monkeypatch)
         players = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(players)")}
         sessions = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(sessions)")}
     assert "is_member" in players
+    assert "staff" in players
     assert "game_date" in sessions
 
 

@@ -14,6 +14,8 @@ class Player(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Attendance list: True = mensalista, False = avulso, None = not answered yet.
     is_member: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Funcionário do clube: aparece com os não sócios, mas a vaga segue a fila dos sócios.
+    staff: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class Session(Base):
