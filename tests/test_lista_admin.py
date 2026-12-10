@@ -502,3 +502,20 @@ def test_no_auto_session_outside_window_or_on_non_game_days(client, db, clock):
     clock(datetime(2026, 12, 12, 13, 0))
     client.get("/api/sessions/active")
     assert db.query(GameSession).count() == 0
+
+
+@pytest.mark.filterwarnings("ignore:datetime.datetime.utcnow:DeprecationWarning")
+def test_game_day_session_ends_at_midnight(client, db, clock):
+    wed = start_session(client, clock, WED)
+    clock(datetime(2026, 12, 9, 23, 59))
+    assert client.get("/api/sessions/active").json()["id"] == wed
+    clock(datetime(2026, 12, 10, 0, 0))
+    assert client.get("/api/sessions/active").json() is None
+    db.expire_all()
+    assert db.get(GameSession, wed).active is False
+
+    # Sessão sem dia de jogo (criada à mão numa quinta) fica até alguém criar outra.
+    clock(datetime(2026, 12, 10, 19, 0))
+    thu = client.post("/api/sessions", json={"name": "Quinta", "player_ids": []}).json()["id"]
+    clock(datetime(2026, 12, 11, 9, 0))
+    assert client.get("/api/sessions/active").json()["id"] == thu

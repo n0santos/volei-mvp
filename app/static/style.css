@@ -64,6 +64,13 @@ h2 { margin: 0 0 14px; font-family: var(--font-display); font-weight: 700; font-
 .panel.inner { background: var(--sand); border-style: dashed; }
 
 .muted { color: #5b6b7a; font-size: 14px; }
+
+/* Sem sessão ativa (depois da meia-noite do jogo): quando é o próximo e quanto falta para a lista abrir. */
+.next-game h2 { margin-top: 0; }
+.next-game-when { font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+.next-game-link { display: inline-block; margin-top: 12px; padding: 10px 16px; border-radius: 8px;
+  background: var(--court); color: white; font-weight: 600; text-decoration: none; }
+.next-game-link:hover { background: var(--court-dark); }
 .inline { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
 .search-box { display:block; width:100%; margin-bottom:14px; }
 

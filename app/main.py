@@ -24,7 +24,7 @@ from .arbitro import router as arbitro_router, referee_guard
 from .admin import router as admin_router, is_admin, player_out, without_scores, require_admin
 from .tournament_awards import router as tournament_awards_router
 from .realtime import connections, broadcast
-from .lista import router as lista_router, cancelled_days, ensure_today_session, push
+from .lista import router as lista_router, cancelled_days, end_past_sessions, ensure_today_session, push
 from .session_ops import open_session
 from .services import lista as lista_service
 from .services.lista import is_game_day
@@ -158,6 +158,7 @@ def active_session(db: DBSession = Depends(get_db)):
     # On a game day after 17:00 the first look at the session screen opens tonight's session
     # from the closed list (see lista.ensure_today_session).
     now = lista_service.now_local()
+    end_past_sessions(db, now)  # from midnight after its game day, the screen shows the next game
     created = ensure_today_session(db, now)
     if created is not None:
         push(now.date(), created)

@@ -349,6 +349,19 @@ def set_cancelled(data: date, req: CancelUpdate, db: DBSession = Depends(get_db)
     return {"day": data.isoformat(), "cancelled": req.cancelled}
 
 
+def end_past_sessions(db: DBSession, now: datetime) -> None:
+    """Ends a game day's session at the following midnight, so the session screen stops showing last
+    night's game (and shows the next one instead). Sessions with no game day are left alone."""
+    with WRITE_LOCK:
+        old = db.scalars(select(GameSession).where(
+            GameSession.active.is_(True), GameSession.game_date.is_not(None), GameSession.game_date < now.date(),
+        )).all()
+        for s in old:
+            s.active = False
+        if old:
+            db.commit()
+
+
 def ensure_today_session(db: DBSession, now: datetime) -> int | None:
     """Opens tonight's session by itself: on a game day, from the list closing until the switch time,
     the first access to the session screen or the list creates it from the closed list.

@@ -127,17 +127,77 @@ function normalize(s) {
   return String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
+// ---------- próximo jogo (sem sessão ativa) ----------
+// A sessão do jogo termina sozinha à meia-noite e a próxima só nasce quando a lista fecha;
+// nesse intervalo a tela mostra o próximo jogo e quanto falta para a lista abrir/fechar.
+let nextGame = null, nextGameOffset = 0, nextGameTimer = null, nextGameRetried = null;
+const serverTime = iso => new Date(iso.slice(0, 19)).getTime();  // hora de São Paulo, sem fuso
+const hhmm = iso => iso.slice(11, 16);
+const dayLabel = iso => {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+  return `${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+};
+
+function untilText(ms) {
+  const left = Math.max(0, Math.ceil(ms / 1000));
+  const d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
+  const two = n => String(n).padStart(2, "0");
+  return d ? `${d}d ${h}h${two(m)}` : h ? `${h}h${two(m)}min` : `${m}min${two(s)}s`;
+}
+
+function renderNextGame() {
+  if (!nextGame) return;
+  const g = nextGame, now = Date.now() + nextGameOffset;
+  $("nextGameWhen").textContent = `${g.weekday_label} · ${hhmm(g.game_at)}`;
+  const openDay = g.opens_at.slice(0, 10) === g.day ? "" : `${dayLabel(g.opens_at)} `;
+  let text;
+  if (g.cancelled) text = "Sem jogo neste dia";
+  else if (now < serverTime(g.opens_at)) text = `A lista abre ${openDay}às ${hhmm(g.opens_at)} · faltam ${untilText(serverTime(g.opens_at) - now)}`;
+  else if (now < serverTime(g.closes_at)) text = `Lista aberta · fecha às ${hhmm(g.closes_at)} (faltam ${untilText(serverTime(g.closes_at) - now)})`;
+  else text = "A lista fechou: a sessão começa no próximo acesso";
+  $("nextGameStatus").textContent = text;
+  // Uma vez só por dia: se a sessão não nascer (ex.: já existe uma do dia), não fica repetindo.
+  if (!g.cancelled && now >= serverTime(g.closes_at) && nextGameRetried !== g.day) {
+    nextGameRetried = g.day;
+    loadActive().catch(() => {});
+  }
+}
+
+async function showNextGame() {
+  nextGame = await api("/api/lista");
+  nextGameOffset = serverTime(nextGame.server_now) - Date.now();
+  $("nextGame").classList.remove("hidden");
+  renderNextGame();
+  clearInterval(nextGameTimer);
+  nextGameTimer = setInterval(renderNextGame, 1000);
+}
+
+function hideNextGame() {
+  clearInterval(nextGameTimer);
+  nextGame = null;
+  $("nextGame").classList.add("hidden");
+}
+
+// Celular que ficou com a aba aberta desde o jogo: ao voltar para ela, confere se a sessão mudou.
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible") return;
+  try {
+    const s = await api("/api/sessions/active");
+    if ((s ? s.id : null) !== sessionId) location.reload();
+  } catch (e) { /* sem conexão: fica como está */ }
+});
+
 async function loadActive() {
   const s = await api("/api/sessions/active");
-  if (s) {
-    sessionId = s.id;
-    $("sessionName").textContent = s.name;
-    $("sessionPanel").classList.remove("hidden");
-    $("setup").classList.add("hidden");
-    $("attendanceSearch").value = "";
-    connectWS();
-    await refresh();
-  }
+  if (!s) { await showNextGame(); return; }
+  hideNextGame();
+  sessionId = s.id;
+  $("sessionName").textContent = s.name;
+  $("sessionPanel").classList.remove("hidden");
+  $("setup").classList.add("hidden");
+  $("attendanceSearch").value = "";
+  connectWS();
+  await refresh();
 }
 
 function connectWS() {
@@ -503,6 +563,7 @@ $("newSessionForm").onsubmit = async e => {
       method:"POST", body:JSON.stringify(versus ? {name, opponents} : {name, team_affinity: $("teamAffinity").checked})
     });
     $("newSessionDialog").close();
+    hideNextGame();
     sessionId = s.id;
     $("sessionName").textContent = name;
     $("sessionPanel").classList.remove("hidden");
