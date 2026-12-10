@@ -2,7 +2,7 @@
 const ME_KEY = "volei.me";
 const API_URL = location.pathname.replace(/^\/lista/, "/api/lista").replace(/\/$/, "");
 const FETCH_GAP_MS = 500;      // no máximo uma busca a cada 0,5s
-const RELOAD_MS = 60000;       // vira etiquetas às 17:00/17:30 sem aviso do servidor
+const RELOAD_MS = 60000;       // vira etiquetas no fechamento/fim da desistência sem aviso do servidor
 const FAST_TICK_WINDOW_MS = 120000;
 const REQUEST_TIMEOUT_MS = 20000;  // um pedido parado não pode travar as atualizações (no pico das 10h a resposta pode levar alguns segundos)
 const OFFSET_SAMPLES = 5;
@@ -68,6 +68,11 @@ function serverMs(iso) {
 
 const nowMs = () => Date.now() + offset;
 const hhmm = iso => iso.slice(11, 16);
+// "sex 11/12" de um "2026-12-11T..." (a lista do sábado abre na sexta).
+const dayLabel = iso => {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+  return `${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][d.getDay()]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+};
 
 // Cada JSON traz a revisão da lista (`rev`), que o servidor aumenta a cada mudança: vale o de
 // revisão mais alta, e um que chega atrasado com revisão menor é descartado. `boot` muda quando
@@ -314,7 +319,8 @@ function renderBanner() {
   let text = "";
   if (!data.cancelled) {
     if (now < serverMs(data.opens_at)) {
-      text = `A lista de ${data.weekday_label} abre às ${hhmm(data.opens_at)}`;
+      const sameDay = data.opens_at.slice(0, 10) === data.day;
+      text = `A lista de ${data.weekday_label} abre ${sameDay ? "" : `${dayLabel(data.opens_at)} `}às ${hhmm(data.opens_at)}`;
     } else if (now < serverMs(data.closes_at)) {
       const mins = Math.max(0, Math.ceil((serverMs(data.closes_at) - now) / 60000));
       text = `Lista fecha às <b>${hhmm(data.closes_at)}</b> (faltam ${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")})`;
@@ -339,7 +345,7 @@ function rows(entries) {
     const net = sec !== prev && NETS[sec] ? `<li class="net" role="presentation">${NETS[sec]}</li>` : "";
     prev = sec;
     const mine = e.player_id === me;
-    // A etiqueta só aparece quando diz algo que a rede não diz (a posição na espera, depois das 17h).
+    // A etiqueta só aparece quando diz algo que a rede não diz (a posição na espera, depois do fechamento).
     const label = labelText(e);
     const tag = sec !== "ok" && label !== e.label ? `<span class="tag">${esc(label)}</span>` : "";
     const rm = data.admin
@@ -389,7 +395,7 @@ function tick() {
   let delay = 1000;
   if (data) {
     renderBanner();
-    renderAdmin();  // o botão de começar a sessão aparece às 17:00 sem nova busca
+    renderAdmin();  // o botão de começar a sessão aparece no fechamento sem nova busca
     if (myPlayer()) {
       const before = shownPhase;
       renderAction();
@@ -490,7 +496,7 @@ function renderAdmin() {
     : "");
 }
 
-// "Faltaram?" só depois do jogo: a partir das 21:00 do dia, na hora do servidor
+// "Faltaram?" só depois do jogo: a partir da virada do dia (absences_from), na hora do servidor
 // (o servidor também devolve vazio antes disso, e sem sessão).
 function absencesOpen() {
   return !!data && nowMs() >= serverMs(data.absences_from);

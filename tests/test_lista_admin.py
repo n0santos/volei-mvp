@@ -21,7 +21,7 @@ pytestmark = pytest.mark.filterwarnings("ignore:datetime.datetime.utcnow:Depreca
 
 MON = date(2026, 12, 7)
 WED = date(2026, 12, 9)
-FRI = date(2026, 12, 11)
+SAT = date(2026, 12, 12)
 
 
 @pytest.fixture
@@ -240,19 +240,19 @@ def test_confirming_absence_suspends_next_open_game_and_undo_clears(client, db, 
     sign_up_all(client, clock, MON, [ana])
     start_session(client, clock, MON)
 
-    # Confirmada com a lista de quarta já fechada: a suspensão vai para sexta.
+    # Confirmada com a lista de quarta já fechada: a suspensão vai para sábado.
     clock(datetime(2026, 12, 9, 17, 30))
     assert set_absence(client, MON, ana).status_code == 200
     absence = db.scalars(select(Absence)).one()
     assert absence.game_date == MON and absence.confirmed_at == datetime(2026, 12, 9, 17, 30)
     assert client.get(url(MON, "faltas")).json() == [{"player_id": ana, "name": "Ana", "confirmada": True}]
     assert client.get(url(WED)).json()["suspended_ids"] == []
-    assert client.get(url(FRI)).json()["suspended_ids"] == [ana]
+    assert client.get(url(SAT)).json()["suspended_ids"] == [ana]
 
     assert set_absence(client, MON, ana, faltou=False).status_code == 200
     db.expire_all()
     assert db.query(Absence).count() == 0
-    assert client.get(url(FRI)).json()["suspended_ids"] == []
+    assert client.get(url(SAT)).json()["suspended_ids"] == []
     assert client.get(url(MON, "faltas")).json() == [{"player_id": ana, "name": "Ana", "confirmada": False}]
 
     assert set_absence(client, MON, 999).status_code == 404
@@ -286,13 +286,13 @@ def test_cancelling_day_moves_suspension(client, db, clock):
     assert r.status_code == 200
     assert client.get(url(WED)).json()["cancelled"] is True
     assert client.get(url(WED)).json()["suspended_ids"] == []
-    assert client.get(url(FRI)).json()["suspended_ids"] == [ana]
+    assert client.get(url(SAT)).json()["suspended_ids"] == [ana]
     assert client.post(url(WED, "cancelar"), json={"cancelled": True}).status_code == 200  # idempotente
 
     assert client.post(url(WED, "cancelar"), json={"cancelled": False}).status_code == 200
     assert client.get(url(WED)).json()["cancelled"] is False
     assert client.get(url(WED)).json()["suspended_ids"] == [ana]
-    assert client.get(url(FRI)).json()["suspended_ids"] == []
+    assert client.get(url(SAT)).json()["suspended_ids"] == []
 
 
 def test_normal_session_gets_game_date_on_game_day(client, db, clock):
@@ -304,10 +304,10 @@ def test_normal_session_gets_game_date_on_game_day(client, db, clock):
     sid = client.post("/api/sessions", json={"name": "Quinta", "player_ids": []}).json()["id"]
     assert db.get(GameSession, sid).game_date is None
 
-    db.add(CancelledDay(game_date=FRI))
+    db.add(CancelledDay(game_date=SAT))
     db.commit()
-    clock(datetime(2026, 12, 11, 18, 0))
-    sid = client.post("/api/sessions", json={"name": "Sexta", "player_ids": []}).json()["id"]
+    clock(datetime(2026, 12, 12, 13, 0))
+    sid = client.post("/api/sessions", json={"name": "Sábado", "player_ids": []}).json()["id"]
     assert db.get(GameSession, sid).game_date is None
 
 
@@ -400,7 +400,7 @@ def test_start_session_only_for_today(client, db, clock):
     clock(datetime(2026, 12, 9, 17, 10))
     r = client.post(url(MON, "sessao"))  # /lista/<segunda passada> aberta na quarta
     assert r.status_code == 400
-    assert client.post(url(FRI, "sessao")).status_code == 400
+    assert client.post(url(SAT, "sessao")).status_code == 400
     db.expire_all()
     assert db.query(GameSession).count() == 1
     assert db.get(GameSession, tonight).active is True
@@ -411,7 +411,7 @@ def test_absence_only_for_past_or_today_game_days(client, db, clock):
     db.add(CancelledDay(game_date=date(2026, 12, 4)))
     db.commit()
     clock(datetime(2026, 12, 9, 21, 0))
-    assert set_absence(client, FRI, ana).status_code == 400  # depois de hoje
+    assert set_absence(client, SAT, ana).status_code == 400  # depois de hoje
     assert set_absence(client, date(2026, 12, 8), ana).status_code == 400  # terça: sem jogo
     assert set_absence(client, date(2026, 12, 4), ana).status_code == 400  # sexta cancelada
     db.expire_all()
@@ -497,8 +497,8 @@ def test_no_auto_session_outside_window_or_on_non_game_days(client, db, clock):
     clock(datetime(2026, 12, 8, 18, 0))  # terça
     client.get("/api/sessions/active")
     assert db.query(GameSession).count() == 0
-    db.add(CancelledDay(game_date=FRI))
+    db.add(CancelledDay(game_date=SAT))
     db.commit()
-    clock(datetime(2026, 12, 11, 18, 0))
+    clock(datetime(2026, 12, 12, 13, 0))
     client.get("/api/sessions/active")
     assert db.query(GameSession).count() == 0

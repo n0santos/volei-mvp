@@ -21,8 +21,8 @@ from .schemas import AbsenceUpdate, CancelUpdate, MemberUpdate, PlayerRef, Staff
 from .session_ops import open_session
 from .services import lista as lista_service
 from .services.lista import (
-    CLOSE_TIME, GAME_TIME, GAME_WEEKDAYS, OPEN_TIME, SWITCH_TIME, WITHDRAW_DEADLINE, ListState, SignupIn,
-    at, compute_list, current_game_day, is_game_day, suspension_day,
+    GAME_WEEKDAYS, ListState, SignupIn, closes_at, compute_list, current_game_day, game_at, hhmm,
+    is_game_day, opens_at, suspension_day, switch_at, withdraw_until,
 )
 
 router = APIRouter()
@@ -85,13 +85,13 @@ def sync_session(db: DBSession, day: date, now: datetime) -> int | None:
     are no longer confirmed lose theirs while still "expected". Anyone without a Signup that day
     ("+ fora da lista") and anyone already marked otherwise is left alone.
     """
-    if now < at(day, CLOSE_TIME):  # before 17:00 nobody is confirmed yet: skip the queries
+    if now < closes_at(day):  # before the list closes nobody is confirmed yet: skip the queries
         return None
     session = latest_session(db, day)
     if session is None:
         return None
     state = day_state(db, day, now)
-    if not state.closed:  # before 17:00 nobody is confirmed yet
+    if not state.closed:  # before the list closes nobody is confirmed yet
         return None
     signed_up = set(db.scalars(select(Signup.player_id).where(Signup.game_date == day)))
     rows = {a.player_id: a for a in db.scalars(select(Attendance).where(Attendance.session_id == session.id))}
@@ -190,11 +190,11 @@ def day_payload(db: DBSession, day: date, now: datetime) -> dict:
     return {
         "day": day.isoformat(),
         "weekday_label": weekday_label(day),
-        "opens_at": at(day, OPEN_TIME).isoformat(),
-        "closes_at": at(day, CLOSE_TIME).isoformat(),
-        "withdraw_until": at(day, WITHDRAW_DEADLINE).isoformat(),
-        "game_at": at(day, GAME_TIME).isoformat(),
-        "absences_from": at(day, SWITCH_TIME).isoformat(),
+        "opens_at": opens_at(day).isoformat(),
+        "closes_at": closes_at(day).isoformat(),
+        "withdraw_until": withdraw_until(day).isoformat(),
+        "game_at": game_at(day).isoformat(),
+        "absences_from": switch_at(day).isoformat(),
         "now": now.isoformat(timespec="seconds"),
         "cancelled": day in cancelled,
         "members": [asdict(e) for e in state.members],
@@ -273,9 +273,11 @@ def sign_up(data: date, req: PlayerRef, request: Request,
         cancelled = cancelled_days(db)
         if not is_game_day(data, cancelled):
             raise HTTPException(400, "Sem jogo neste dia")
-        if now < at(data, OPEN_TIME):
-            raise HTTPException(400, "A lista abre às 10:00")
-        if now >= at(data, GAME_TIME):
+        if now < opens_at(data):
+            opening = opens_at(data)
+            on_day = "" if opening.date() == data else f"{weekday_label(opening.date())} "
+            raise HTTPException(400, f"A lista abre {on_day}às {hhmm(opening)}")
+        if now >= game_at(data):
             raise HTTPException(400, "A lista deste jogo já foi encerrada")
         if player.is_member is None:
             raise HTTPException(400, "Responda se é sócio(a)")
@@ -302,7 +304,7 @@ def withdraw(data: date, req: PlayerRef, request: Request,
         signup = active_signup(db, data, req.player_id)
         if not signup:
             raise HTTPException(404, "Você não está na lista")
-        if now >= at(data, WITHDRAW_DEADLINE) and not is_admin(request):
+        if now >= withdraw_until(data) and not is_admin(request):
             if req.player_id in day_state(db, data, now).confirmed_ids:
                 raise HTTPException(403, "Não dá mais para desistir pelo app. Fale com a admin.")
         signup.withdrawn_at = now
@@ -348,14 +350,14 @@ def set_cancelled(data: date, req: CancelUpdate, db: DBSession = Depends(get_db)
 
 
 def ensure_today_session(db: DBSession, now: datetime) -> int | None:
-    """Opens tonight's session by itself: on a game day, from 17:00 (list closed) until 21:00,
+    """Opens tonight's session by itself: on a game day, from the list closing until the switch time,
     the first access to the session screen or the list creates it from the closed list.
 
     Never touches a day that already has a session (a special one made by hand, or one the admin
     started), so the button stays only as a fallback. Returns the new session's id, or None.
     """
     today = now.date()
-    if not (at(today, CLOSE_TIME) <= now < at(today, SWITCH_TIME)):
+    if not (closes_at(today) <= now < switch_at(today)):
         return None
     with WRITE_LOCK:
         cancelled = cancelled_days(db)
@@ -374,8 +376,8 @@ def start_session(data: date, now: datetime = Depends(arrival_time), db: DBSessi
         if data != now.date():
             # A past day's page must not replace tonight's session (and its check-ins).
             raise HTTPException(400, "Só dá para começar a sessão de hoje")
-        if now < at(data, CLOSE_TIME):
-            raise HTTPException(400, "A sessão só pode começar depois que a lista fecha, às 17:00")
+        if now < closes_at(data):
+            raise HTTPException(400, f"A sessão só pode começar depois que a lista fecha, às {hhmm(closes_at(data))}")
         existing = latest_session(db, data)
         if existing is not None and existing.active:
             # Double tap or a second phone: keep the live session; a new empty one would lose the
@@ -388,12 +390,13 @@ def start_session(data: date, now: datetime = Depends(arrival_time), db: DBSessi
     return {"id": session_id}
 
 
-ABSENCES_TOO_EARLY = "As faltas só podem ser marcadas depois do jogo, a partir das 21:00."
+def absences_too_early(day: date) -> str:
+    return f"As faltas só podem ser marcadas depois do jogo, a partir das {hhmm(switch_at(day))}."
 
 
 def absences_open(day: date, now: datetime) -> bool:
-    """ "Faltaram?" only exists after the game: from 21:00 of that day on."""
-    return now >= at(day, SWITCH_TIME)
+    """ "Faltaram?" only exists after the game: from the day's switch time (21:00, sábado 16:30) on."""
+    return now >= switch_at(day)
 
 
 def absences_payload(db: DBSession, day: date, now: datetime) -> list[dict]:
@@ -426,7 +429,7 @@ def set_absence(data: date, req: AbsenceUpdate,
         if not is_game_day(data, cancelled_days(db)) or data > now.date():
             raise HTTPException(400, "Só dá para marcar falta num dia de jogo que já aconteceu")
         if not absences_open(data, now):
-            raise HTTPException(400, ABSENCES_TOO_EARLY)
+            raise HTTPException(400, absences_too_early(data))
         absence = db.scalars(select(Absence).where(
             Absence.player_id == req.player_id, Absence.game_date == data,
         )).first()

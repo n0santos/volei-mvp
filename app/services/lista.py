@@ -4,12 +4,27 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("America/Sao_Paulo")
-GAME_WEEKDAYS = (0, 2, 4)  # seg, qua, sex
-GAME_TIME = time(18, 30)
-OPEN_TIME = time(10, 0)
-CLOSE_TIME = time(17, 0)
-WITHDRAW_DEADLINE = time(17, 30)
-SWITCH_TIME = time(21, 0)
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """Horários da lista de um dia de jogo. A lista abre `open_days_before` dias antes, às `open`;
+    `switch` é a virada: a página passa para o próximo jogo e as faltas podem ser marcadas."""
+    open: time
+    close: time
+    withdraw: time
+    game: time
+    switch: time
+    open_days_before: int = 0
+
+
+WEEKNIGHT = Schedule(open=time(10, 0), close=time(17, 0), withdraw=time(17, 30), game=time(18, 30), switch=time(21, 0))
+# Sábado 14h (desde 12/12/2026, no lugar da sexta): a lista abre na sexta às 10h.
+SATURDAY = Schedule(open=time(10, 0), close=time(12, 30), withdraw=time(13, 0), game=time(14, 0), switch=time(16, 30),
+                    open_days_before=1)
+# Dia da semana (0 = seg) -> horários. Para voltar à sexta 18:30: troque `5: SATURDAY` por `4: WEEKNIGHT`.
+SCHEDULES = {0: WEEKNIGHT, 2: WEEKNIGHT, 5: SATURDAY}
+GAME_WEEKDAYS = tuple(sorted(SCHEDULES))
 MAX_TOTAL = 24
 MEMBER_PRIORITY = 16
 NONMEMBER_MIN = 8
@@ -32,7 +47,7 @@ def next_game_day(after: date, cancelled: set[date]) -> date:
 
 
 def current_game_day(now: datetime, cancelled: set[date]) -> date:
-    if is_game_day(now.date(), cancelled) and now.time() < SWITCH_TIME:
+    if is_game_day(now.date(), cancelled) and now < switch_at(now.date()):
         return now.date()
     return next_game_day(now.date(), cancelled)
 
@@ -41,9 +56,39 @@ def at(d: date, t: time) -> datetime:
     return datetime.combine(d, t)
 
 
+def schedule(d: date) -> Schedule:
+    """Horários do dia de jogo `d` (um dia sem jogo usa os da semana, só para a página não quebrar)."""
+    return SCHEDULES.get(d.weekday(), WEEKNIGHT)
+
+
+def opens_at(d: date) -> datetime:
+    s = schedule(d)
+    return at(d - timedelta(days=s.open_days_before), s.open)
+
+
+def closes_at(d: date) -> datetime:
+    return at(d, schedule(d).close)
+
+
+def withdraw_until(d: date) -> datetime:
+    return at(d, schedule(d).withdraw)
+
+
+def game_at(d: date) -> datetime:
+    return at(d, schedule(d).game)
+
+
+def switch_at(d: date) -> datetime:
+    return at(d, schedule(d).switch)
+
+
+def hhmm(dt: datetime) -> str:
+    return f"{dt:%H:%M}"
+
+
 def suspension_day(missed: date, confirmed_at: datetime, cancelled: set[date]) -> date:
     d = next_game_day(missed, cancelled)
-    while at(d, CLOSE_TIME) <= confirmed_at:
+    while closes_at(d) <= confirmed_at:
         d = next_game_day(d, cancelled)
     return d
 
@@ -117,7 +162,7 @@ def compute_list(signups: list[SignupIn], day: date, now: datetime) -> ListState
     na coluna dos não sócios com o rótulo que ganhou na fila dos sócios.
     """
     ordered = sorted(signups, key=_order)
-    close = at(day, CLOSE_TIME)
+    close = closes_at(day)
 
     if now < close:
         active = [s for s in ordered if s.created_at <= now and (s.withdrawn_at is None or s.withdrawn_at > now)]

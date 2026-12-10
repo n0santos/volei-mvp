@@ -20,7 +20,7 @@ with warnings.catch_warnings():
     from fastapi.testclient import TestClient
 
 WED = date(2026, 12, 9)
-FRI = date(2026, 12, 11)
+SAT = date(2026, 12, 12)
 
 
 @pytest.fixture
@@ -120,8 +120,8 @@ def test_signup_response_is_the_list(client, db, clock):
 # datetime.utcnow() (pré-existente).
 @pytest.mark.filterwarnings("ignore:datetime.datetime.utcnow:DeprecationWarning")
 def test_get_without_date_uses_current_game_day(client, db, clock):
-    clock(datetime(2026, 12, 9, 21, 0))  # depois da virada: próximo jogo é sexta
-    assert client.get("/api/lista").json()["day"] == "2026-12-11"
+    clock(datetime(2026, 12, 9, 21, 0))  # depois da virada: próximo jogo é sábado
+    assert client.get("/api/lista").json()["day"] == "2026-12-12"
     clock(datetime(2026, 12, 9, 20, 59))
     assert client.get("/api/lista").json()["day"] == "2026-12-09"
 
@@ -276,7 +276,7 @@ def test_suspended_player_cannot_sign_up(client, db, clock):
     assert client.get(f"/api/lista/{WED.isoformat()}").json()["suspended_ids"] == [pid]
 
     clock(datetime(2026, 12, 11, 10, 1))
-    assert signup(client, FRI, pid).status_code == 200
+    assert signup(client, SAT, pid).status_code == 200
 
 
 def test_suspended_players_signup_is_left_out_of_the_list(client, db, clock):
@@ -477,3 +477,25 @@ def test_staff_flag_admin_toggle_and_list(client, db, clock, monkeypatch):
     assert any(p["id"] == pid and p["staff"] for p in client.get("/api/players").json())
     monkeypatch.setenv("ADMIN_SENHA", "x")
     assert client.post(f"/api/players/{pid}/funcionario", json={"staff": False}).status_code == 401
+
+
+def test_saturday_list_opens_friday_10h_and_closes_12h30(client, db, clock):
+    ana, bia = add_player(db, "Ana"), add_player(db, "Bia")
+    clock(datetime(2026, 12, 11, 9, 59))
+    r = signup(client, SAT, ana)
+    assert r.status_code == 400 and r.json()["detail"] == "A lista abre sex 11/12 às 10:00"
+    assert signup(client, date(2026, 12, 11), ana).json()["detail"] == "Sem jogo neste dia"
+    clock(datetime(2026, 12, 11, 10, 0))
+    assert signup(client, SAT, ana).status_code == 200
+    body = client.get("/api/lista").json()
+    assert body["day"] == "2026-12-12" and body["game_at"] == "2026-12-12T14:00:00"
+    assert body["closes_at"] == "2026-12-12T12:30:00" and body["withdraw_until"] == "2026-12-12T13:00:00"
+    clock(datetime(2026, 12, 12, 12, 30))
+    assert client.get(f"/api/lista/{SAT.isoformat()}").json()["closed"] is True
+    from app.models import Session as GameSession  # a sessão do sábado abre sozinha depois das 12:30
+    client.get("/api/sessions/active")
+    assert [s.game_date for s in db.query(GameSession)] == [SAT]
+    clock(datetime(2026, 12, 12, 13, 0))
+    assert withdraw(client, SAT, ana).status_code == 200  # sem ADMIN_SENHA todos são admin
+    clock(datetime(2026, 12, 12, 14, 0))
+    assert signup(client, SAT, bia).json()["detail"] == "A lista deste jogo já foi encerrada"

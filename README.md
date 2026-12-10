@@ -87,10 +87,16 @@ Além da noite de jogo, o app tem uma página para o grupo se inscrever: **`/lis
 
 Regras (as do aviso do grupo, aplicadas pelo app):
 
-- Jogo às segundas, quartas e sextas, 18:30, no horário de São Paulo. A lista de cada dia **abre às 10:00** do próprio dia, e a ordem de inscrição é a hora em que o pedido chega ao servidor.
+- Jogo às segundas e quartas, 18:30, e aos **sábados, 14:00** (no lugar da sexta desde 12/12/2026, pelo menos até o fim de janeiro), no horário de São Paulo. A ordem de inscrição é a hora em que o pedido chega ao servidor. Horários de cada dia (`SCHEDULES` em `app/services/lista.py`; para voltar à sexta, troque `5: SATURDAY` por `4: WEEKNIGHT`):
+
+  | | abre | fecha | desistir até | jogo | faltas / próximo jogo |
+  |---|---|---|---|---|---|
+  | seg, qua | 10:00 do dia | 17:00 | 17:30 | 18:30 | 21:00 |
+  | sáb | **sexta** 10:00 | 12:30 | 13:00 | 14:00 | 16:30 |
+
 - No máximo **24** pessoas. Sócios: posições 1 a 16 garantidas, o resto fica na espera. Não sócios: 1 a 8 garantidas, 9 a 12 aguardam sobra, nunca mais de 12.
-- **Às 17:00 a lista fecha** e as vagas que sobraram de um lado vão para a espera do outro. Quem se inscreve depois disso entra na hora se houver vaga; senão, vai para o fim da espera.
-- **Desistir:** quem está confirmado pode até as 17:30; depois, só a admin tira. Quem desiste dá a vez ao próximo da fila.
+- **No fechamento** (17:00; sábado 12:30) a lista fecha e as vagas que sobraram de um lado vão para a espera do outro. Quem se inscreve depois disso entra na hora se houver vaga; senão, vai para o fim da espera.
+- **Desistir:** quem está confirmado pode até 17:30 (sábado 13:00); depois, só a admin tira. Quem desiste dá a vez ao próximo da fila.
 - **Suspensão:** quem deu o nome e não foi fica sem poder se inscrever no próximo jogo (a admin confirma as faltas, uma por uma).
 - A lista é sempre recalculada a partir das inscrições: não existe "lista final" guardada.
 - Cada jogador responde uma vez se é sócio ou não. Depois, só a admin muda.
@@ -104,7 +110,7 @@ As ações de admin têm senha. No rodapé da `/lista` (e em **⚙ Jogadores**, 
 
 - **Marcar sem jogo** (feriado, por exemplo) e **Desfazer**;
 - **✕** em cada linha, para tirar alguém da lista;
-- a partir das 17:00, **Começar a sessão de hoje com esta lista**, que abre a tela principal com a sessão da noite. Normalmente não é preciso: num dia de jogo, entre 17:00 e 21:00, o primeiro acesso à tela da sessão ou à `/lista` já cria a sessão sozinho, com os confirmados como pré-lista (a menos que já exista uma sessão do dia, por exemplo uma de modo especial criada à mão antes das 17:00);
+- depois do fechamento, **Começar a sessão de hoje com esta lista**, que abre a tela principal com a sessão do dia. Normalmente não é preciso: num dia de jogo, entre o fechamento e a virada (17:00–21:00; sábado 12:30–16:30), o primeiro acesso à tela da sessão ou à `/lista` já cria a sessão sozinho, com os confirmados como pré-lista (a menos que já exista uma sessão do dia, por exemplo uma de modo especial criada à mão antes do fechamento);
 - **dias anteriores** (últimos 14 jogos), onde, num dia que teve sessão, aparece **Faltaram?**: quem estava confirmado e nunca teve "Chegou" marcado. Cada falta confirmada suspende a pessoa no próximo jogo ainda aberto;
 - mudar sócio/não sócio de quem já respondeu (a etiqueta em **⚙ Jogadores**).
 
